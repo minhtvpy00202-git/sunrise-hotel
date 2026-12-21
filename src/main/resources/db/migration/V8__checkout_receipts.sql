@@ -1,0 +1,1 @@
+ALTER TABLE stays ADD COLUMN receipt JSONB;

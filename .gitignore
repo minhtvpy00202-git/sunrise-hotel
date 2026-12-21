@@ -31,3 +31,16 @@ build/
 
 ### VS Code ###
 .vscode/
+
+# Local configuration and frontend
+.env
+.env.*
+!.env.example
+frontend/node_modules/
+frontend/dist/
+
+# UI/UX Pro Max Skill
+/.agents/skills/ui-ux-pro-max/
+
+# Generated knowledge graph
+graphify-out/

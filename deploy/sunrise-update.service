@@ -1,0 +1,9 @@
+[Unit]
+Description=Update Sunrise Hotel from GitHub
+After=network-online.target docker.service
+[Service]
+Type=oneshot
+User=minh
+WorkingDirectory=/srv/apps/qlks/source
+ExecStart=/bin/bash /srv/apps/qlks/source/deploy/update.sh
+TimeoutStartSec=1800

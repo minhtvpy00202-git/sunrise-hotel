@@ -1,6 +1,6 @@
 # SUNRISE HOTEL — Đặc tả yêu cầu phần mềm (SRS)
 
-- Phiên bản: 1.0 — dự thảo nghiệp vụ
+- Phiên bản: 1.1 — bổ sung quyết định nghiệp vụ ngày 21/12/2026
 - Ngày tổng hợp: 21/12/2026
 - Chủ dự án: Anh Minh
 - Mục đích: Tài liệu bối cảnh và yêu cầu để Codex thiết kế, lập trình, kiểm thử và triển khai hệ thống quản lý khách sạn.
@@ -482,3 +482,275 @@ Codex không tự hard-code các câu trả lời dưới đây.
 
 --- 
 Hết tài liệu. Khi được yêu cầu bắt đầu xây dựng, hãy trình bày những gì đã hiểu, phạm vi triển khai, các câu hỏi còn mở và kế hoạch có thể kiểm thử trước khi thực hiện thay đổi có ảnh hưởng lớn.
+
+
+## 22. Quyết định nghiệp vụ bổ sung ngày 21/12/2026 (REQ)
+
+Các quyết định tại mục này cập nhật và được ưu tiên khi có khác biệt với REQ, PROPOSED hoặc TBD ở các mục trước. Những chính sách chưa được quyết định rõ vẫn là TBD. Chỉ cập nhật tài liệu; thiết kế và kế hoạch cần được chủ dự án thống nhất trước khi viết code.
+
+### 22.1. Chính sách cọc và payOS
+
+- Chủ khách sạn cấu hình bật/tắt bắt buộc cọc và phương thức tính: tổng giá một đêm của tất cả phòng trong đơn (không phụ thuộc số đêm); phần trăm tổng bill có mức tối thiểu/tối đa; hoặc số tiền cố định tùy nhập.
+- Cơ sở tính cọc dùng giá sau giảm. Ví dụ phòng 500.000 giảm 50.000 còn 450.000, hai đêm 900.000, Super VIP giảm 10% còn 810.000, cọc 10% là 81.000 nhưng min 100.000 thì yêu cầu cọc 100.000.
+- Tích hợp payOS tạo QR, đối chiếu đơn và số tiền thực nhận. Với bắt buộc cọc, nhận tổng tiền >= mức yêu cầu thì xác nhận ngay nếu phân bổ phòng còn hợp lệ.
+- Hold 5 phút. Hết hạn, giao diện tự chuyển sang trang hết thời gian, bỏ QR; backend giải phóng hold. Không xác nhận trùng phòng khi tiền đến muộn.
+- Chuyển thiếu: tạo QR cho số còn thiếu. Nếu phòng đã được khách khác cọc hợp lệ trước khi khách chuyển đủ, thông báo do chậm thanh toán và cung cấp số điện thoại khách sạn để nhận lại tiền.
+- Chuyển sau hạn 5 phút: hiển thị số điện thoại liên hệ nhận lại tiền. Chuyển dư: ghi nhận cọc bằng toàn bộ tiền thực nhận.
+- Các lần chuyển bổ sung phải đối chiếu tổng tiền, không ghi trùng callback.
+- TBD: thời hạn giữ chỗ khi chuyển thiếu, booking khi tắt bắt buộc cọc, cơ sở một đêm cho thuê giờ/ngày, trường hợp min cọc vượt tổng bill và việc hoàn tiền tự động/thủ công.
+
+### 22.2. Hủy, no-show và hoàn cọc
+
+- Được hủy từ đúng 24 giờ trước giờ check-in trở về trước. Hủy từ đúng 24 giờ đến dưới 48 giờ trước check-in mất cọc. Hủy từ đúng 48 giờ trở về trước được hoàn cọc.
+- Hủy riêng phòng: được hủy từ đúng 24 giờ trước check-in trở về trước, giữ nguyên cọc của đơn.
+- Sau giờ check-in hẹn + 2 giờ, hệ thống cảnh báo lễ tân. Lễ tân liên hệ khách để gia hạn giờ đến hoặc hủy khi không liên lạc được/khách xác nhận hủy; ghi vào danh sách phòng hủy, lý do khách không đến.
+- Khi hủy do no-show, chọn không hoàn hoặc hoàn số tiền nhập với điều kiện > 0 và <= tiền cọc. Phần cọc không hoàn ghi nhận doanh thu. Ví dụ cọc 500.000, hoàn 300.000 thì doanh thu 200.000.
+- Quyền hủy/đổi phòng: lễ tân, quản lý, chủ. Quyền thực hiện hoàn tiền: quản lý/chủ; luồng lễ tân đề nghị hoàn cần tuân thủ quyền này.
+- TBD: mốc áp dụng khi hủy toàn đơn có các phòng khác lịch.
+
+### 22.3. Sửa lịch và đổi phòng
+
+- Lễ tân/quản lý/chủ được gia hạn, rút ngắn. Nếu phòng hiện tại trống thì gia hạn; nếu vướng booking khác thì gợi ý phòng trống phù hợp, ưu tiên cùng loại/cùng giá. Rút ngắn không tính phí rút ngắn.
+- Sửa do lễ tân cần quản lý/chủ duyệt. Lịch mới vẫn được giữ trong thời gian chờ duyệt, lễ tân có thể bàn giao phòng ngay. Phần tài chính thay đổi chưa ghi nhận doanh thu cho đến khi duyệt, kể cả đã thu tiền; vẫn lưu giao dịch tiền thực tế để đối chiếu.
+- Mục đích duyệt là kiểm soát doanh thu và gian lận; cần giữ dữ liệu trước/sau và người thực hiện.
+- Đổi phòng yêu cầu phòng mới sạch, trống, không xung đột booking. Tính phòng cũ, không tính checkout muộn, rồi check-in phòng mới. Bill ghi riêng giá từng chặng phòng.
+- Mỗi lần đổi: dưới 30 phút miễn tiền phòng cũ; đúng 30 phút đến dưới 5 giờ tính giá giờ; từ 5 giờ áp dụng ngưỡng chuyển giá ngày/đêm do chủ cấu hình toàn khách sạn. Thời gian miễn phí xét riêng từng lần đổi.
+- Khách checkout thông thường sau khi đã check-in phải trả ít nhất một giờ, kể cả chỉ ở 10 phút. Miễn phí phòng cũ khi đổi dưới 30 phút là quy tắc riêng của đổi phòng.
+- Chủ cấu hình giờ check-in/out chuẩn, ngưỡng giờ/ngày/đêm toàn khách sạn; ngoài giờ chuẩn tính phụ thu theo cấu hình.
+- Không có khoảng đệm giữa lượt; được đặt phòng bẩn online nhưng bàn giao thực tế vẫn cần sạch. Không yêu cầu lịch bảo trì tương lai.
+
+### 22.4. Giá, giảm giá, VAT và bill
+
+- Giá có thể khai báo đã/chưa VAT. Chủ/quản lý cấu hình VAT theo loại hàng hóa; bill thể hiện VAT. Ví dụ cấu hình giá phòng có lựa chọn đã/chưa thuế. Không tích hợp hóa đơn điện tử.
+- Mọi giảm giá tính trên giá sau thuế. Ví dụ giá 500.000 + VAT 10% = 550.000, giảm 10% là 55.000.
+- Tổng tiền sau giảm đợt là cơ sở giảm theo hạng. Giảm đợt và giảm hạng đều hỗ trợ số tiền cố định hoặc phần trăm; giới hạn giảm tối đa bằng tổng bill.
+- Chủ cấu hình ưu đãi hạng và giảm đợt. Giảm đợt do lễ tân/quản lý cài cần chủ duyệt.
+- Tiền hiển thị dấu chấm phân cách nghìn, không phần thập phân, làm tròn đến đồng, ví dụ 1.052.269 đồng. TBD: xử lý đúng nửa đồng và phân bổ giảm/VAT giữa các dòng.
+- Bill linh hoạt tách/gộp. Gộp tạo bill loại GỘP, cộng cọc và quyết toán bình thường. Bill nguồn được giữ đối chiếu, không ghi nhận doanh thu lần nữa.
+- Tách tạo bill loại TÁCH; cọc giữ ở bill gốc. Nếu cọc bill gốc vượt tiền phòng, ghi nhận hoàn tiền/doanh thu âm theo yêu cầu. Giữ các bill cũ để xem/đối chiếu, bảo đảm không ghi nhận trùng.
+- Bill đã chốt sửa sai phải quản lý/chủ duyệt. Trong lúc chờ, báo cáo dùng bill cũ đã duyệt; bản sửa treo chờ duyệt.
+- Doanh thu cá nhân theo phòng do tài khoản checkout. Đoàn trả riêng từng phòng thì ghi cho từng người checkout tương ứng. Điều chỉnh được duyệt dòng/phòng nào cập nhật doanh thu của nhân viên checkout phòng đó.
+- Báo cáo doanh thu theo ngày, tuần, tháng, quý, năm; phân biệt doanh thu, thu tiền, cọc và hoàn tiền.
+
+### 22.5. Khách lưu trú và quyền
+
+- Mỗi phòng phải có ít nhất một khách lưu trú. Điện thoại không bắt buộc.
+- Bốn loại check-in: khách Việt Nam, trẻ em Việt Nam, khách nước ngoài, trẻ em nước ngoài.
+- Khách VN: họ tên, giới tính, CCCD, ngày sinh, địa chỉ thường trú.
+- Trẻ em VN: tên, ngày sinh, nơi ở.
+- Khách nước ngoài: số hộ chiếu, full name, giới tính, ngày sinh, quốc tịch. Trẻ em nước ngoài cũng phải có hộ chiếu. TBD: xác nhận đầy đủ các trường còn lại của trẻ em nước ngoài.
+- Các tài khoản trừ buồng phòng/thủ kho được xem thông tin khách theo phạm vi dữ liệu được phép; TBD quyền khách hàng chỉ truy cập dữ liệu của mình.
+- Thủ kho sửa kho. Xóa hàng/tài sản cần chủ duyệt; bảo toàn lịch sử giao dịch. Hư hỏng chuyển trạng thái hư hỏng và thông báo các tài khoản khác.
+
+### 22.6. Chấm công và lương
+
+- Chủ cấu hình nhiều ca cho từng nhân viên và công chuẩn tháng riêng từng người. Ví dụ 22 công hoặc 30 công; lương thực tế = lương tháng / công chuẩn tháng * công thực tế.
+- Lễ tân/quản lý/buồng phòng bấm chấm công để ghi giờ vào/ra. Chỉ chấp nhận thiết bị dùng mạng công ty; wifi nhà/4G/5G không được chấm công. Cách xác minh mạng cần thiết kế và nghiệm thu thực tế với Cloudflare Tunnel.
+- Cho phép đi muộn đúng 10 phút và về sớm đúng 10 phút; đồng thời chủ mô tả quỹ linh hoạt tổng 20 phút/ngày, có thể đi trễ 20 phút thì không còn về sớm. Hai cách diễn đạt cần xác nhận quy tắc ưu tiên trước triển khai.
+- Công ngày = giờ thực tế / tổng giờ làm chuẩn đã trừ dung sai, tối đa 1 công/ngày. Hai ca sáng/chiều: mẫu số = giờ ca sáng - 10 phút + giờ ca chiều - 10 phút. Một ca: mẫu số = giờ ca - 20 phút.
+- Giờ thập phân làm tròn 3 chữ số, ví dụ 7 giờ 50 phút = 7,833 giờ. TBD: làm tròn công, ca qua đêm, thiếu chấm công và cách xử lý các ca khác hai ca/ngày.
+
+### 22.7. Bàn giao
+
+- Người giao chọn người nhận, nhập tiền mặt, ghi chú, giấy tờ và tài sản bằng nội dung linh hoạt. Khi người nhận đăng nhập thấy giao diện nhận bàn giao; có thể tạm đóng để làm việc tiếp.
+- Người nhận kiểm tra và nhận hoặc sửa phiếu, gửi lại người giao xem xét. Không có thao tác từ chối bàn giao; hai bên sửa qua lại đến khi thống nhất.
+- Lưu phiếu đầu tiên và phiếu cuối đã thống nhất nếu khác nhau; không yêu cầu lưu các phiên bản trung gian. Dữ liệu đang thương lượng phải tồn tại để tiếp tục quy trình.
+- Người giao, người nhận, quản lý và chủ được truy xuất lịch sử. TBD: quyền xử lý khi hai bên chưa thống nhất kéo dài.
+
+### 22.8. Kho, đơn vị, FIFO và kiểm kê
+
+- Không cho âm tồn hàng hóa hoặc tài sản. Nhập kho ghi tên hàng, giá sau thuế và tỷ lệ VAT. Xuất theo FIFO, kể cả khi hàng được chuyển qua các vị trí.
+- Có module CRUD đơn vị do thủ kho quản lý. Mã đơn vị duy nhất, tên được trùng, hỗ trợ cha/con và giá trị quy đổi.
+- Ví dụ DVT01 chai thuộc DVT02 thùng 24 (giá trị quy đổi 24); DVT03 chai thuộc DVT04 thùng 20 (giá trị quy đổi 20). Khi chọn chai hiển thị rõ thuộc quy cách nào.
+- Chai thuộc thùng 20 và thùng 24 tính tồn riêng, không gộp. Hiển thị được chai và thùng + chai lẻ; ví dụ 121 chai loại thùng 20 = 6 thùng + 1 chai.
+- Kiểm kê theo phòng, khu vực và tổng. Chênh lệch báo chủ, chỉ cập nhật tồn sau chủ duyệt. Ghi +/- chênh lệch vào báo cáo và sổ nhập xuất bằng giao dịch điều chỉnh.
+- Ví dụ nhập 20, bán 10, sổ còn 10 nhưng đếm 9: sau duyệt tồn 9, nhật ký ghi xuất điều chỉnh kiểm kê 1 chai.
+
+### 22.9. Nhà cung cấp và công nợ
+
+- Thủ kho CRUD nhà cung cấp. Một phiếu nhập có thể chứa nhiều hóa đơn của nhiều nhà cung cấp; từng hóa đơn ghi số hóa đơn, ngày, nhà cung cấp, số tiền và các dòng hàng tương ứng.
+- Khi nhập chọn chưa thanh toán để tạo công nợ. Thống kê theo nhà cung cấp, tổng tiền và chi tiết từng hóa đơn/ngày/số tiền/số còn nợ.
+- Hỗ trợ trả từng phần. Thủ kho ghi số tiền trả, ngày trả, phương thức; chuyển khoản đính kèm ảnh chụp giao dịch. Bảo đảm đối chiếu thanh toán với hóa đơn và số dư.
+
+### 22.10. Triển khai và nghiệm thu bổ sung
+
+- Tên miền xác nhận qlks.minhtv.click thuộc minhtv.click, dùng chung tên miền gốc với các ứng dụng khác qua subdomain riêng.
+- Backend Spring Boot, frontend React, PostgreSQL trên laptop Ubuntu Home Server; media trên ổ đĩa máy chủ; Docker Compose; Cloudflare Tunnel; backup database/media định kỳ. Không tác động ứng dụng khác.
+- Bổ sung nghiệm thu cho các mốc hủy đúng 24/48 giờ; no-show và hoàn một phần; cọc thiếu/dư/muộn; đổi phòng đúng 30 phút; doanh thu chờ duyệt; tách/gộp bill và cọc; VAT/giảm sau thuế; doanh thu nhân viên theo phòng; chấm công mạng công ty; bàn giao thương lượng; tồn riêng quy cách; FIFO; công nợ nhiều nhà cung cấp và kiểm kê có duyệt.
+
+
+## 23. Tiến độ cấu hình bên ngoài và triển khai
+
+### 23.1. DNS — đang chờ kích hoạt (21/12/2026)
+
+- Đã thêm minhtv.click vào Cloudflare.
+- Đã đổi nameserver tại Tenten sang jaxson.ns.cloudflare.com và melany.ns.cloudflare.com.
+- Đang chờ Cloudflare chuyển sang Active; giao diện thông báo thường 1–2 giờ, có thể đến 24 giờ. Chưa xác nhận Active.
+- DNS sẽ quản lý tại Cloudflare. Các bước tiếp theo là kiểm tra Active, cấu hình Tunnel và route qlks.minhtv.click tới Home Server. Chưa ghi nhận đã hoàn tất các bước này.
+
+### 23.2. Bắt đầu phát triển
+
+- Chủ dự án cho phép bắt đầu code trong lúc chờ DNS Active.
+- Phạm vi đầu tiên: nền tảng backend/frontend và cấu hình môi trường phát triển theo kiến trúc đã đề xuất. Các TBD ở mục 22 vẫn cần xác nhận trước khi triển khai logic liên quan.
+
+
+### 23.3. Phát triển trên MacBook, dữ liệu trên Home Server (REQ)
+
+- Chạy backend và frontend trực tiếp trên MacBook để kiểm thử trước khi push GitHub. Dữ liệu kiểm thử lưu bền vững trong PostgreSQL trên Home Server.
+- DBeaver trên MacBook kết nối PostgreSQL Home Server để quản trị dữ liệu.
+- Đề xuất database và tài khoản riêng sunrise_hotel_dev, cách ly production và PersonalHub. Tên này là cấu hình dev đề xuất.
+- Kết nối qua SSH tunnel; cổng local đề xuất 15432 trỏ tới cổng PostgreSQL phía server. Không công khai cổng PostgreSQL ra Internet.
+- Cần xác nhận SSH host/user/port và PostgreSQL chạy native hay Docker, cổng truy cập từ server trước khi cấu hình kết nối thực tế.
+- Nghiệm thu: app local ghi dữ liệu, DBeaver đọc cùng dữ liệu, restart app vẫn giữ dữ liệu trên server. Chưa xác minh kết nối thực tế.
+
+
+### 23.4. Kết nối dev đã xác nhận
+
+- Home Server Tailscale 100.90.109.67, SSH alias home, user minh. PostgreSQL 17 trong container postgres-server, Compose /srv/databases/postgresql/compose.yaml, dữ liệu /srv/databases/postgresql/data.
+- Đã publish 127.0.0.1:15432 tới container:5432. MacBook dùng SSH tunnel local 15432 tới server 15432. Chủ dự án xác nhận DBeaver kết nối thành công.
+- Bắt đầu triển khai auth session/CSRF, phân quyền và danh mục loại phòng. Các phân hệ còn lại tiếp tục theo kế hoạch và SRS.
+
+
+### 23.5. Quy tắc mật khẩu được chủ dự án xác nhận
+
+- Mật khẩu tối thiểu 6 ký tự; không yêu cầu chữ hoa, chữ số hoặc ký tự đặc biệt. Áp dụng khi tạo/đổi mật khẩu.
+- Bootstrap không thay đổi mật khẩu tài khoản đã tồn tại.
+
+
+### 23.6. Mã tự sinh và quản lý phòng
+
+- Chủ dự án yêu cầu mọi ID/mã nghiệp vụ tự sinh ở backend, bao gồm mã loại phòng; người dùng không phải nhập mã. Mã đã cấp giữ ổn định, giữ nguyên mã dữ liệu cũ.
+- Quy ước triển khai danh mục: LP-<số> cho loại phòng, T-<số> cho tầng, P-<số> cho phòng, dùng sequence database để an toàn khi tạo đồng thời. Đây là định dạng kỹ thuật đã chọn, có thể điều chỉnh theo yêu cầu chủ dự án. Số phòng như 101/201 là nhãn thực tế do người dùng nhập, tách khỏi ID và mã tự sinh.
+- Tab Phòng hiển thị sơ đồ thẻ theo tầng, lọc tầng/loại/tình trạng và tìm số phòng/mã/tên loại. Nhấn phòng để chỉnh sửa. Sạch/bẩn tách khỏi đang phục vụ/sửa chữa/ngừng sử dụng. Lịch trống/giữ chỗ/đặt/đang ở được tích hợp khi triển khai lõi booking.
+- Bổ sung sửa tầng, sửa phòng, ngừng sử dụng, diện tích/giường/tiện nghi loại phòng. Kiểm soát version khi sửa và lưu snapshot lịch sử chỉnh sửa phòng. Ảnh và bảng giá vẫn thuộc phạm vi SRS và tiếp tục triển khai.
+
+## 24. Quyết định nghiệp vụ bổ sung tiếp theo ngày 21/12/2026 (REQ)
+
+Mục này được ưu tiên khi khác với các mục trước. Các điểm ghi TBD vẫn cần chủ dự án xác nhận trước khi triển khai logic liên quan.
+
+### 24.1. Cọc và hỗ trợ hoàn tiền
+
+- Khi tắt bắt buộc cọc, khách được lựa chọn cọc hoặc không cọc. TBD thời điểm xác nhận booking không cọc và thời điểm bắt đầu chặn lịch chính thức.
+- Khi khách chuyển thiếu, thời hạn giữ phòng để chuyển nốt là 15 phút. Giao diện phải báo rõ khách còn 15 phút để chuyển phần thiếu và hiển thị thời gian còn lại.
+- Hết thời hạn chuyển thiếu, hiển thị số điện thoại chủ khách sạn để khách liên hệ nhận lại cọc hoặc được hỗ trợ. Không xác nhận trùng phòng khi khách chuyển muộn.
+- TBD mốc bắt đầu 15 phút (lần nhận tiền thiếu đầu tiên hay mốc khác); chuyển bổ sung nhưng vẫn thiếu có làm mới thời hạn hay không. Chưa mặc định tự gia hạn sau mỗi lần chuyển.
+- Số tiền cọc yêu cầu tối đa bằng tổng bill. Nếu kết quả sau áp dụng mức tối thiểu vượt tổng bill thì cọc yêu cầu bằng tổng bill.
+- Hoàn tiền được thực hiện thủ công ngoài phần mềm. Khách gọi chủ khách sạn; chủ tự chuyển khoản trả khách. Không yêu cầu chức năng thực hiện chuyển khoản hoàn tiền trong phần mềm.
+- TBD cách ghi nhận khoản đã hoàn thủ công để báo cáo cọc/hoàn tiền đối chiếu đúng theo mục 22.4.
+- Cơ sở tính phương thức cọc một đêm đối với lượt thuê giờ vẫn TBD, chủ dự án yêu cầu giải thích trước khi quyết định.
+
+### 24.2. Gói giá, VAT và giảm giá
+
+- Cho phép chuyển gói theo lựa chọn của người dùng có quyền, không bắt buộc quy tắc tự động chuyển gói theo ngưỡng thời lượng. Yêu cầu này thay thế phần ngưỡng tự động chuyển gói ở các mục trước.
+- TBD cách xác định số tiền khi chuyển gói, phạm vi thời gian áp dụng và thẩm quyền/luồng duyệt nếu thay đổi tài chính.
+- Cách tính lượt nhiều ngày và lượt giao giữa các khung ngày/đêm vẫn TBD, cần giải thích ví dụ để chủ dự án quyết định.
+- Tiền làm tròn đến đồng, phần lẻ đúng 0,5 đồng làm tròn lên. Quy tắc với khoản âm cần xác nhận nếu nghiệp vụ phát sinh.
+- VAT tính riêng theo hàng hóa/dịch vụ/phòng tương ứng. Giảm giá thuộc đối tượng nào áp dụng riêng cho đối tượng đó; không phân bổ giữa các dòng.
+- TBD cách thể hiện giảm đợt/giảm hạng trên tổng bill đã yêu cầu ở mục 22.4 cùng với quy tắc giảm riêng từng đối tượng mới xác nhận.
+- Mốc hủy toàn đơn có nhiều phòng khác lịch vẫn TBD, cần giải thích trước khi quyết định.
+
+### 24.3. Thông tin khách nước ngoài
+
+- Trẻ em và người lớn nước ngoài sử dụng cùng bộ thông tin. Chủ dự án xác nhận số passport, quốc tịch, giới tính, ngày tháng năm sinh.
+- TBD họ tên/full name đã yêu cầu ở mục 22.5 có tiếp tục bắt buộc không, vì danh sách mới chưa nhắc lại trường này.
+
+### 24.4. Chấm công và xét bổ sung công
+
+- Ca đêm do chủ cấu hình giờ bắt đầu/kết thúc. Hoàn thành một ca đêm được tính một công; ví dụ minh họa 18 giờ đến 6 giờ hôm sau là một công. Không cố định khung giờ ví dụ trong code.
+- Thiếu chấm công thì không tính công. Nhân viên có thể lập đơn xét ngày công, chọn ca thiếu, bổ sung giờ vào/ra và gửi duyệt.
+- Chủ hoặc quản lý được duyệt đơn xét ngày công; chỉ cần một người trong hai vai trò duyệt.
+- Công làm tròn đến 3 chữ số thập phân.
+- Phải xác minh thiết bị dùng mạng công ty khi chấm công trong mô hình Cloudflare Tunnel. Chủ được cấu hình thay đổi mạng được phép khi đổi nhà mạng hoặc địa chỉ công ty, không cần sửa code.
+- Cách nhận diện mạng, xác minh cấu hình mạng mới và nghiệm thu qua Tunnel cần thiết kế trước triển khai.
+- Dung sai cố định theo đầu/cuối ca hay quỹ linh hoạt 20 phút vẫn TBD, chủ dự án yêu cầu giải thích.
+- TBD tính công ca đêm không đủ giờ, quan hệ với giới hạn một công/ngày khi có nhiều ca và ngày ghi nhận công của ca qua đêm.
+
+### 24.5. Bàn giao
+
+- Cách xử lý phiếu bàn giao kéo dài chưa thống nhất vẫn TBD, cần giải thích tình huống cho chủ dự án. Quy trình hai bên sửa qua lại ở mục 22.7 tiếp tục áp dụng.
+
+## 25. Xác nhận giá chốt, cọc, chấm công và ngày lễ (REQ)
+
+Các quyết định tại mục này được ưu tiên khi khác với nội dung trước.
+
+### 25.1. Phương thức thuê và tiền cọc
+
+- Khách chọn phương thức thuê giờ, qua đêm hoặc theo ngày.
+- Với phương thức cọc tương đương một đêm/lượt tại mục 22.1, lượt thuê giờ yêu cầu cọc bằng giá giờ đầu tiên. Không dùng giá một đêm để tính cọc lượt thuê giờ.
+- Giao diện phải giải thích rõ cơ sở tính cọc tương ứng phương thức thuê giờ/đêm/ngày, hiển thị số tiền cọc yêu cầu để khách hiểu trước khi thanh toán.
+- Các phương thức cọc phần trăm, cố định và giới hạn cọc tối đa bằng tổng bill tiếp tục theo mục 22 và 24. Trường hợp ngày/đêm tiếp tục dùng chính sách tổng giá một đêm của các phòng đã chốt; cách thể hiện trên giao diện phải tương ứng cấu hình được chọn.
+
+### 25.2. Hủy toàn đơn có các phòng khác lịch
+
+- Khi hủy toàn đơn, mốc xác định chính sách hủy/hoàn cọc là ngày giờ nhận phòng sớm nhất của các phòng trong đơn. Dùng mốc này để áp dụng ngưỡng 24/48 giờ đã chốt.
+
+### 25.3. Giá chốt theo từng ngày và phụ thu
+
+- Lượt vãng lai lấy giá tại thời điểm check-in. Lượt đặt trước lấy giá tại thời điểm đặt cọc để làm cơ sở tính bill và doanh thu.
+- Phải lưu snapshot các mức giá áp dụng cho từng ngày/đêm trong lượt đặt, bao gồm giá theo ngày đặc biệt đã được cấu hình tại thời điểm chốt. Không chỉ lưu một giá chung cho toàn bộ lượt.
+- Ví dụ minh họa bốn đêm có giá tại thời điểm đặt lần lượt 200.000, 300.000, 200.000, 200.000 đồng; đêm ngày 1/1 được cấu hình hệ số 1,5. Tổng giá phòng snapshot là 900.000 đồng. Sau khi đơn được đặt thành công, nếu chủ đổi giá đêm 1/1 thành 400.000 đồng, đơn cũ vẫn giữ 300.000 đồng cho đêm đó.
+- Chủ dự án xác nhận chuỗi bốn đêm minh họa là 31/12, 1/1, 2/1, 3/1; giá snapshot tương ứng 200.000, 300.000, 200.000, 200.000 đồng. Ngày 21/1 ở ví dụ trước là lỗi nhập liệu và được thay bằng 2/1.
+- Cần hỗ trợ chủ cấu hình giá theo ngày đặc biệt, bao gồm trường hợp hệ số 1,5 như ví dụ. Giá cấu hình mới chỉ ảnh hưởng các lượt chốt giá sau đó.
+- Nhận sớm và trả trễ áp dụng phụ thu riêng theo mục 9.2 và cấu hình giờ chuẩn/giá phụ thu. Không đặt thêm một quy tắc chung thay thế cách tính phụ thu đã chốt.
+- Ví dụ nhận 22 giờ, trả 15 giờ hôm sau phải đối chiếu phương thức thuê đã chọn và giờ chuẩn của phương thức đó; phần trả trễ tính theo cấu hình tương ứng. Không tự động đổi gói vì vượt giờ.
+- TBD thời điểm snapshot cho booking không cọc và khi chuyển thiếu chưa đủ cọc; giá áp dụng cho ngày/đêm bổ sung khi gia hạn hoặc đổi phòng chưa nằm trong snapshot cũ.
+
+### 25.4. Công ngày và ca qua đêm
+
+- Quỹ dung sai là tổng 20 phút/ngày, không chia hạn mức riêng cho đi trễ và về sớm. Mẫu số tính công là tổng giờ làm chuẩn trong ngày trừ 20 phút.
+- Ví dụ ngày làm chuẩn 8 giờ thì mẫu số là 7 giờ 40 phút; công = giờ thực tế / 7 giờ 40 phút, tối đa 1 công/ngày. Làm đủ 8 giờ vẫn là 1 công.
+- Công làm tròn 3 chữ số thập phân theo mục 24.4. Khi tính phải giữ độ chính xác thời lượng, tránh làm tròn giờ trung gian gây sai số công.
+- Ca qua đêm vẫn theo cấu hình chủ và nguyên tắc hoàn thành một ca được một công tại mục 24.4. TBD ngày nghiệp vụ ghi nhận công khi ca bắt đầu/kết thúc khác ngày; chưa tự chọn ngày bắt đầu hoặc ngày kết thúc để áp dụng lễ.
+- Thiếu chấm công và đơn xét bổ sung công tiếp tục theo mục 24.4.
+
+### 25.5. Lịch ngày lễ và hệ số lương
+
+- Bổ sung màn hình lịch ngày lễ dành cho chủ khách sạn. Chủ chọn một ngày trên lịch, đánh dấu ngày lễ và cấu hình hệ số nhân công/lương ngày đó.
+- Hệ số áp dụng cho toàn bộ nhân viên đi làm ngày được cấu hình. Ví dụ minh họa ngày 1/1 hệ số 3 thì lương của công thực tế ngày đó được nhân 3.
+- Giới hạn công thực tế vẫn tối đa 1 công/ngày; hệ số ngày lễ được lưu riêng để tính lương, tránh nhầm với số công thực tế vượt giới hạn.
+- Ví dụ hoàn thành 1 công vào ngày hệ số 3 thì tiền lương ngày đó bằng đơn giá một công của nhân viên nhân 3. Đơn giá một công dựa trên lương tháng và công chuẩn riêng đã quy định ở mục 22.6.
+- Cần phân biệt hệ số lương ngày lễ với hệ số giá phòng ngày đặc biệt; chủ cấu hình theo từng nghiệp vụ.
+
+### 25.6. Thời hạn thương lượng bàn giao
+
+- Phiếu bàn giao được sửa qua lại không giới hạn thời gian trong khi chưa thống nhất. Không tự hết hạn và không bắt buộc chuyển quyền chốt sau một thời gian chờ.
+- Tiếp tục lưu dữ liệu đang thương lượng, bản đầu và bản cuối đã thống nhất theo mục 22.7.
+
+
+## 26. Khung thuê đêm, chuyển giá ngày và hệ số lễ (REQ)
+
+Mục này được ưu tiên khi khác với quy tắc chọn/chuyển gói ở mục 24.2, 25.3 và các mục trước.
+
+### 26.1. Phân loại thuê đêm theo khung giờ cấu hình
+
+- Chủ khách sạn cấu hình giờ bắt đầu và giờ kết thúc khung thuê đêm. Khung có thể đi qua nửa đêm; ví dụ minh họa 19 giờ đến 7 giờ sáng hôm sau.
+- Chỉ áp dụng giá đêm khi thời gian lưu trú nằm trong khung thuê đêm. Nhận sớm hơn giờ bắt đầu hoặc trả muộn hơn giờ kết thúc khung đêm thì chuyển sang giá ngày, kể cả khách ban đầu chọn thuê đêm.
+- Chủ cấu hình giờ trả phòng chuẩn của gói ngày, ví dụ minh họa 12 giờ. Sau khi chuyển sang giá ngày, chỉ tính phụ thu trả trễ cho phần vượt giờ trả chuẩn của gói ngày, theo bảng phụ thu đã cấu hình.
+- Ví dụ khung đêm 19 giờ–7 giờ, khách nhận lúc 15 giờ thì áp dụng thuê ngày.
+- Ví dụ cùng khung đêm và giờ trả ngày 12 giờ, khách nhận 19 giờ, khai thuê đêm nhưng thực tế trả 15 giờ hôm sau thì bill gồm giá ngày cộng 3 giờ trả trễ. Không cộng thêm giá đêm cho cùng lượt đã chuyển sang giá ngày.
+- Giá ngày và giá phụ thu sử dụng dữ liệu giá đã chốt của giao dịch theo mục 25.3. Khi thiết kế snapshot cần bảo đảm lưu đủ giá có thể dùng khi đổi từ đêm sang ngày và tính phụ thu; thay bảng giá sau đó không làm đổi giá của giao dịch đã chốt.
+- Các giờ 19 giờ, 7 giờ, 12 giờ ở ví dụ không phải hằng số nghiệp vụ. Tất cả lấy từ cấu hình chủ khách sạn.
+- Quy tắc phụ thu nhận sớm/trả trễ của thuê ngày tiếp tục theo cấu hình và mục 9.2. Trường hợp lưu trú nhiều ngày vẫn cần xác định cách đếm ngày cho các tình huống chưa được ví dụ bao phủ.
+
+### 26.2. Hệ số lương ngày lễ
+
+- Chủ cấu hình hệ số riêng cho từng ngày trên lịch ngày lễ. Có thể là 2, 3 hoặc giá trị khác do chủ chọn; không cố định hệ số 3.
+- Hệ số áp dụng vào tiền lương của công thực tế ngày đó theo mục 25.5.
+
+### 26.3. Xác nhận chuỗi ngày minh họa giá snapshot
+
+- Chuỗi ngày chính xác là 31/12, 1/1, 2/1, 3/1. Giá đã chốt tương ứng 200.000, 300.000, 200.000, 200.000 đồng; thay giá ngày 1/1 sau khi chốt không ảnh hưởng giá 300.000 đồng của đơn cũ.
+
+## 27. Thao tác sơ đồ và trạng thái đồng thời (REQ)
+
+- Trạng thái vệ sinh, sửa chữa, lưu trú/khách ra ngoài và đặt phòng tồn tại theo các chiều riêng. Bỏ nhãn chưa có khách khỏi giao diện; dữ liệu nội bộ vẫn cần phân biệt phòng không có lượt lưu trú.
+- Không được đổi thủ công từ không có khách sang có khách hoặc ngược lại. Nhận khách qua check-in; chỉ sau thanh toán checkout mới giải phóng lượt và chuyển phòng cần dọn.
+- Phòng sạch không có khách chỉ được đổi cần dọn hoặc sửa chữa. Phòng sửa chữa chỉ đổi sạch hoặc cần dọn.
+- Cần dọn + có khách chỉ đổi sạch + có khách. Sạch + có khách được đổi cần dọn + có khách, sạch + ra ngoài, cần dọn + ra ngoài. Sạch/cần dọn + ra ngoài được đổi sạch/cần dọn + có khách.
+- Chuột phải mở menu chức năng Check in, Check out, Thêm dịch vụ, Đổi trạng thái phòng. Lựa chọn không hợp lệ bị vô hiệu hóa. Check out/thêm dịch vụ bị vô hiệu hóa khi phòng không có khách. Đổi trạng thái dùng checkbox phù hợp các chiều trạng thái.
+- Thêm dịch vụ cần bảng ghi hàng hóa/dịch vụ theo phòng tương tự màn hình tính tiền.
+
+## 28. Dịch vụ không nhập tồn (REQ)
+
+- Khi khai báo danh mục dịch vụ, không nhập số lượng tồn kho. Ví dụ giặt ủi chỉ khai báo đơn vị kg và đơn giá; không nhập kho 20 kg giặt ủi.
+- Số lượng/khối lượng dịch vụ trên bill là lượng khách thực tế sử dụng, vẫn cần nhập để tính tiền. Dịch vụ không bị trừ tồn.

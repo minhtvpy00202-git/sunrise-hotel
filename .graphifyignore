@@ -1,0 +1,6 @@
+.agents/
+.codex/
+frontend/node_modules/
+frontend/dist/
+target/
+graphify-out/

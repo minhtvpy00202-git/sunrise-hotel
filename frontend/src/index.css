@@ -1,0 +1,23 @@
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Playfair+Display:wght@400;500;600&display=swap');
+:root {
+  font-family: 'Be Vietnam Pro', sans-serif;
+  color: #192b43;
+  background: #f5f7fa;
+  font-synthesis: none;
+  --navy: #142b49;
+  --gold: #996b26;
+  --surface: #ffffff;
+  --muted: #526277;
+  --border: #d5dde7;
+  --focus: #a16207;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button, input, textarea { font: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button { cursor: pointer; }
+button:disabled { cursor: wait; opacity: .65; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+button, a, input, textarea { transition: background-color 180ms ease, border-color 180ms ease, box-shadow 180ms ease; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
