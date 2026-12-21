@@ -764,3 +764,11 @@ Mục này được ưu tiên khi khác với quy tắc chọn/chuyển gói ở
 - Đã kiểm tra trang chủ/CSRF HTTP 200, đăng nhập OWNER HTTP 204 và API reception HTTP 200 qua HTTPS.
 - Connector cũ cloudflared-sunrise được dừng, tắt restart để dùng connector cùng network web trong Compose. PostgreSQL hiện có của server tiếp tục hoạt động.
 - Chưa nghiệm thu reboot toàn server, backup/restore production, rollback tự động hoặc mọi luồng nghiệp vụ qua trình duyệt.
+
+## 30. Dùng chung database ngày 22/12/2026 (REQ)
+
+- Theo yêu cầu chủ dự án, app trên MacBook và qlks.minhtv.click dùng chung database sunrise_hotel_dev trong postgres-server. Quyết định này thay thế cấu hình tách database production tại mục 29.
+- Backend server kết nối postgres-server:5432 qua shared-network; MacBook giữ SSH tunnel như trước. Compose không chạy thêm database riêng.
+- Đã xác nhận backend khởi động với database chung và đọc được sáu tài khoản minhtv, letan, quanly, buongphong, thukho, khachhang.
+- Đã gỡ container và volume database sunrise_hotel cũ sau khi sao lưu ở /srv/apps/qlks/sunrise_hotel-before-shared.dump. Database cũ chỉ có owner, không có phòng/lưu trú/danh mục hàng bán.
+- Tắt bootstrap owner trên server để giữ nguyên tài khoản database chung. Dữ liệu ghi từ hai môi trường tác động lên cùng database.
