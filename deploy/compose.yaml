@@ -1,35 +1,17 @@
 name: sunrise-hotel
 services:
-  database:
-    image: postgres:17-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: sunrise_hotel
-      POSTGRES_USER: sunrise_hotel
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
-    volumes:
-      - database:/var/lib/postgresql/data
-    healthcheck:
-      test: [CMD-SHELL, pg_isready -U sunrise_hotel]
-      interval: 10s
-      timeout: 5s
-      retries: 10
   backend:
     build:
       context: ..
       dockerfile: Dockerfile
     restart: unless-stopped
-    depends_on:
-      database:
-        condition: service_healthy
     environment:
-      DB_URL: jdbc:postgresql://database:5432/sunrise_hotel
-      DB_USERNAME: sunrise_hotel
+      DB_URL: jdbc:postgresql://postgres-server:5432/sunrise_hotel_dev
+      DB_USERNAME: sunrise_hotel_dev
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
-      SUNRISE_OWNER_USERNAME: ${SUNRISE_OWNER_USERNAME:?Set owner username}
-      SUNRISE_OWNER_PASSWORD: ${SUNRISE_OWNER_PASSWORD:?Set owner password}
       SERVER_FORWARD_HEADERS_STRATEGY: framework
       SERVER_SERVLET_SESSION_COOKIE_SECURE: "true"
+    networks: [default, shared-database]
     mem_limit: 768m
   web:
     build:
@@ -45,5 +27,7 @@ services:
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:?Set Cloudflare tunnel token}
     depends_on: [web]
-volumes:
-  database:
+networks:
+  shared-database:
+    external: true
+    name: shared-network
