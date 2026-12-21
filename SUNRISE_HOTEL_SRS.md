@@ -754,3 +754,13 @@ Mục này được ưu tiên khi khác với quy tắc chọn/chuyển gói ở
 
 - Khi khai báo danh mục dịch vụ, không nhập số lượng tồn kho. Ví dụ giặt ủi chỉ khai báo đơn vị kg và đơn giá; không nhập kho 20 kg giặt ủi.
 - Số lượng/khối lượng dịch vụ trên bill là lượng khách thực tế sử dụng, vẫn cần nhập để tính tiền. Dịch vụ không bị trừ tồn.
+
+## 29. Triển khai production ngày 22/12/2026
+
+- Đã triển khai ứng dụng tại https://qlks.minhtv.click qua Cloudflare Tunnel và Docker Compose project sunrise-hotel.
+- Mã nguồn server /srv/apps/qlks/source; secrets production /srv/apps/qlks/.env quyền 600. Tài khoản bootstrap production owner, mật khẩu sinh riêng lưu trên server.
+- Database production PostgreSQL 17 riêng trong Compose với volume bền vững sunrise-hotel_database. Dữ liệu dev không tự sao chép sang production.
+- Cron user minh kiểm tra main mỗi phút, chạy deploy/update.sh với flock, build và kiểm tra API trước khi ghi deployed-revision. Đã chạy thử cập nhật và lần không có revision mới.
+- Đã kiểm tra trang chủ/CSRF HTTP 200, đăng nhập OWNER HTTP 204 và API reception HTTP 200 qua HTTPS.
+- Connector cũ cloudflared-sunrise được dừng, tắt restart để dùng connector cùng network web trong Compose. PostgreSQL hiện có của server tiếp tục hoạt động.
+- Chưa nghiệm thu reboot toàn server, backup/restore production, rollback tự động hoặc mọi luồng nghiệp vụ qua trình duyệt.
