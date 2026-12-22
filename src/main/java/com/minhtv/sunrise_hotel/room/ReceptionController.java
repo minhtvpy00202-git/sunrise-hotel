@@ -1,6 +1,8 @@
 package com.minhtv.sunrise_hotel.room;
 
 import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,17 +21,21 @@ public class ReceptionController {
         this.rooms = rooms;
         this.jdbc = jdbc;
     }
-    public record RoomState(HotelRoom room, String bookingStatus, boolean hasActiveStay) {}
+    public record RoomState(HotelRoom room, String bookingStatus, boolean hasActiveStay, UUID stayGroupId) {}
+    private record ActiveStay(Long roomId, UUID groupId) {}
     public record Cleanliness(@NotNull @Pattern(regexp="CLEAN|DIRTY") String cleanliness,
         @NotNull Long version) {}
 
     @GetMapping("/rooms")
     @Transactional(readOnly=true)
     public List<RoomState> board() {
+        var activeStays = jdbc.query("select room_id, group_id from stays where checked_out is null",
+            (rs, rowNum) -> new ActiveStay(rs.getLong("room_id"), rs.getObject("group_id", UUID.class)))
+            .stream().collect(Collectors.toMap(ActiveStay::roomId, stay -> stay));
         return rooms.findAll().stream().map(room -> new RoomState(room,
             !room.active || !room.roomType.active || !room.operationalStatus.equals("IN_SERVICE")
                 ? "UNAVAILABLE" : "AVAILABLE",
-            jdbc.queryForObject("select count(*) from stays where room_id=? and checked_out is null", Long.class, room.id) > 0)).toList();
+            activeStays.containsKey(room.id), activeStays.getOrDefault(room.id, new ActiveStay(room.id, null)).groupId())).toList();
     }
 
     @PutMapping("/rooms/{id}/cleanliness")

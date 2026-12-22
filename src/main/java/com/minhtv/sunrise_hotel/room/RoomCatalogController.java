@@ -1,6 +1,9 @@
 package com.minhtv.sunrise_hotel.room;
 
 import java.security.Principal;
+import java.util.List;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.MediaType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import org.springframework.data.domain.*;
@@ -18,14 +21,16 @@ public class RoomCatalogController {
     private final RoomTypeRepository types;
     private final CatalogCodes codes;
     private final JdbcTemplate jdbc;
+    private final RoomPhotos photos;
 
     public RoomCatalogController(FloorRepository floors, HotelRoomRepository rooms,
-            RoomTypeRepository types, CatalogCodes codes, JdbcTemplate jdbc) {
+            RoomTypeRepository types, CatalogCodes codes, JdbcTemplate jdbc, RoomPhotos photos) {
         this.floors = floors;
         this.rooms = rooms;
         this.types = types;
         this.codes = codes;
         this.jdbc = jdbc;
+        this.photos = photos;
     }
 
     public record FloorInput(@NotBlank @Size(max = 100) String name, int sortOrder, Long version) {}
@@ -97,10 +102,24 @@ public class RoomCatalogController {
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
     public HotelRoom addRoom(@Valid @RequestBody RoomInput input, Principal actor) {
+        return addRoom(input, null, List.of(), actor);
+    }
+
+    @PostMapping(value="/owner/room-photos/rooms", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public HotelRoom addRoomWithPhotos(@Valid @RequestPart("room") RoomInput input,
+            @RequestPart("order") List<Long> order, @RequestPart(value="photos", required=false) List<MultipartFile> uploads,
+            Principal actor) {
+        return addRoom(input, order, uploads == null ? List.of() : uploads, actor);
+    }
+
+    private HotelRoom addRoom(RoomInput input, List<Long> order, List<MultipartFile> uploads, Principal actor) {
         var room = new HotelRoom();
         room.code = codes.room();
         applyRoom(room, input);
         rooms.saveAndFlush(room);
+        if (order != null) photos.replace(room.id, order, uploads);
         recordHistory(room, actor);
         return room;
     }
@@ -108,13 +127,36 @@ public class RoomCatalogController {
     @PutMapping("/rooms/{id}")
     @Transactional
     public HotelRoom updateRoom(@PathVariable Long id, @Valid @RequestBody RoomInput input, Principal actor) {
+        return updateRoom(id, input, null, List.of(), actor);
+    }
+
+    @PutMapping(value="/owner/room-photos/rooms/{id}", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Transactional
+    public HotelRoom updateRoomWithPhotos(@PathVariable Long id, @Valid @RequestPart("room") RoomInput input,
+            @RequestPart("order") List<Long> order, @RequestPart(value="photos", required=false) List<MultipartFile> uploads,
+            Principal actor) {
+        return updateRoom(id, input, order, uploads == null ? List.of() : uploads, actor);
+    }
+
+    private HotelRoom updateRoom(Long id, RoomInput input, List<Long> order, List<MultipartFile> uploads, Principal actor) {
+        // Serialize gallery replacement with room edits and other uploads.
+        jdbc.queryForList("select id from rooms where id=? for update", Long.class, id);
         var room = rooms.findById(id).orElseThrow(() ->
             new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phòng"));
         checkVersion(room.version, input.version());
         applyRoom(room, input);
+        if (order != null) {
+            photos.replace(id, order, uploads);
+            room.photoRevision++;
+        }
         rooms.saveAndFlush(room);
         recordHistory(room, actor);
         return room;
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public org.springframework.http.ProblemDetail problem(ResponseStatusException exception) {
+        return exception.getBody();
     }
 
     private void applyRoom(HotelRoom room, RoomInput input) {

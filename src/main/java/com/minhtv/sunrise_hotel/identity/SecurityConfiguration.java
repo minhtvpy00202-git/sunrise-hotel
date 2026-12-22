@@ -47,9 +47,10 @@ public class SecurityConfiguration {
                 chain.doFilter(request, response);
             }
         }, org.springframework.security.web.access.intercept.AuthorizationFilter.class).authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/v1/session/csrf", "/actuator/health").permitAll()
+                .requestMatchers("/api/v1/session/csrf", "/actuator/health", "/api/v1/public/bookings/**", "/api/v1/public/room-photos/**").permitAll()
                 .requestMatchers("/api/v1/warehouse/**").hasAnyRole("WAREHOUSE_KEEPER", "OWNER")
                 .requestMatchers("/api/v1/reception/**").hasAnyRole("RECEPTIONIST", "MANAGER", "OWNER")
+                .requestMatchers("/api/v1/owner/booking-settings", "/api/v1/owner/room-photos/**").hasRole("OWNER")
                 .requestMatchers("/api/v1/accounts", "/api/v1/accounts/**").hasRole("OWNER")
                 .requestMatchers("/api/v1/room-types/**", "/api/v1/floors/**", "/api/v1/rooms/**").hasAnyRole("MANAGER", "OWNER")
                 .anyRequest().authenticated())

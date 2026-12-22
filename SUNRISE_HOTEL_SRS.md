@@ -747,7 +747,7 @@ Mục này được ưu tiên khi khác với quy tắc chọn/chuyển gói ở
 - Không được đổi thủ công từ không có khách sang có khách hoặc ngược lại. Nhận khách qua check-in; chỉ sau thanh toán checkout mới giải phóng lượt và chuyển phòng cần dọn.
 - Phòng sạch không có khách chỉ được đổi cần dọn hoặc sửa chữa. Phòng sửa chữa chỉ đổi sạch hoặc cần dọn.
 - Cần dọn + có khách chỉ đổi sạch + có khách. Sạch + có khách được đổi cần dọn + có khách, sạch + ra ngoài, cần dọn + ra ngoài. Sạch/cần dọn + ra ngoài được đổi sạch/cần dọn + có khách.
-- Chuột phải mở menu chức năng Check in, Check out, Thêm dịch vụ, Đổi trạng thái phòng. Lựa chọn không hợp lệ bị vô hiệu hóa. Check out/thêm dịch vụ bị vô hiệu hóa khi phòng không có khách. Đổi trạng thái dùng checkbox phù hợp các chiều trạng thái.
+- Bấm chuột trái hoặc chạm thẻ phòng để mở menu Check in, Check out, Thêm dịch vụ và Đổi trạng thái phòng. Lựa chọn không hợp lệ bị vô hiệu hóa. Check out/thêm dịch vụ bị vô hiệu hóa khi phòng không có khách. Đổi trạng thái dùng checkbox phù hợp các chiều trạng thái.
 - Thêm dịch vụ cần bảng ghi hàng hóa/dịch vụ theo phòng tương tự màn hình tính tiền.
 
 ## 28. Dịch vụ không nhập tồn (REQ)
@@ -772,3 +772,12 @@ Mục này được ưu tiên khi khác với quy tắc chọn/chuyển gói ở
 - Đã xác nhận backend khởi động với database chung và đọc được sáu tài khoản minhtv, letan, quanly, buongphong, thukho, khachhang.
 - Đã gỡ container và volume database sunrise_hotel cũ sau khi sao lưu ở /srv/apps/qlks/sunrise_hotel-before-shared.dump. Database cũ chỉ có owner, không có phòng/lưu trú/danh mục hàng bán.
 - Tắt bootstrap owner trên server để giữ nguyên tài khoản database chung. Dữ liệu ghi từ hai môi trường tác động lên cùng database.
+
+## 31. Đặt phòng tại quầy và trực tuyến
+
+- **REQ:** Lễ tân, quản lý và chủ được lập phiếu đặt phòng. Tìm theo ngày giờ đến/đi, chọn phòng cụ thể và sửa thời gian hoặc gói thuê riêng cho từng phòng trên phiếu. Kiểm tra lại lịch, đơn giá, tổng theo phòng, tổng phiếu và mức cọc trước khi lưu.
+- **REQ:** Lễ tân, quản lý và chủ được đăng hoặc ẩn phòng trên trang khách và khai sức chứa tối đa. Chỉ phòng đang phục vụ có bảng giá mới được đăng. Khách tìm theo ngày giờ đến/đi, số người và số phòng. Hệ thống chỉ nhận phiếu nếu tổng sức chứa của các phòng đã chọn đủ số khách.
+- **REQ:** Chỉ chủ được lưu chính sách bắt buộc cọc và công thức cọc. Áp dụng các mục 22.1, 24.1 và 25.1. Gói ngày dùng đơn giá một đêm để tính cơ sở cọc theo phương thức một đêm. Gói giờ dùng giá giờ đầu. Gói ngày/đêm chỉ mở khi đã cấu hình khung giờ cần thiết.
+- Mỗi chi tiết phiếu chặn lịch theo khoảng nửa mở. Giữ chỗ hết hạn tự ngừng chặn lịch. Việc lập phiếu và check-in vãng lai dùng cùng khóa phòng để tránh ghi đè lịch khi thao tác đồng thời. Phòng đang lưu trú quá giờ dự kiến tiếp tục bị chặn.
+- **Quy ước triển khai cần nghiệm thu:** Phiếu không chọn cọc trong chế độ cọc tùy chọn xác nhận và chặn lịch ngay khi lưu. Phiếu chọn hoặc bắt buộc cọc giữ tối đa 5 phút. Trong bản hiện tại lễ tân chỉ xác nhận khoản thực nhận đủ cọc qua màn hình phiếu. Giá các dòng được giữ trong thời gian hiệu lực của phiếu. Gói ngày tạm tính số đơn vị theo số lần sang ngày, tối thiểu một ngày. Nhận sớm/trả muộn đối chiếu giờ chuẩn do chủ cấu hình.
+- **Phần tiếp theo theo SRS:** payOS, chuyển thiếu/dư và hoàn cọc, giá đặc biệt theo ngày, ưu đãi, check-in từ phiếu đặt và đối trừ cọc khi checkout.

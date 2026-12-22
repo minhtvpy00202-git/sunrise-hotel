@@ -19,5 +19,6 @@ public class HotelRoom {
     public String operationalStatus = "IN_SERVICE";
     public String presence = "VACANT";
     public boolean active = true;
+    long photoRevision;
     @Version public Long version;
 }

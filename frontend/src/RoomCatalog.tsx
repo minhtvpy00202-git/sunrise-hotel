@@ -1,3 +1,6 @@
+import { compareFloors } from "./floorOrder";
+import RoomPhotoEditor from './RoomPhotoEditor';
+import type { PhotoDraft } from './RoomPhotoEditor';
 import Modal from './Modal';
 import RoomRate, { fields } from './RoomRate';
 import { useEffect, useRef, useState } from "react";
@@ -58,10 +61,10 @@ async function save(path: string, data: object, method = "POST") {
   const response = await fetch(path, {
     method,
     headers: {
-      "Content-Type": "application/json",
+      ...(data instanceof FormData ? {} : { "Content-Type": "application/json" }),
       [csrf.headerName]: csrf.token,
     },
-    body: JSON.stringify(data),
+    body: data instanceof FormData ? data : JSON.stringify(data),
   });
   if (!response.ok) {
     const problem = await response.json().catch(() => null);
@@ -73,7 +76,8 @@ async function save(path: string, data: object, method = "POST") {
     );
   }
 }
-export default function RoomCatalog() {
+export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
+  const [photoDraft, setPhotoDraft] = useState<PhotoDraft[] | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [tab, setTab] = useState("types");
   const [types, setTypes] = useState<Type[]>([]);
@@ -92,6 +96,7 @@ export default function RoomCatalog() {
     setEditing(null);
     setEditingRoom(null);
     setEditingFloor(null);
+    setPhotoDraft(null);
   }
   function focusEditor() {
     setEditorOpen(true);
@@ -157,19 +162,29 @@ export default function RoomCatalog() {
           editingFloor ? "PUT" : "POST",
         );
       } else {
-        await save(
-          `/api/v1/rooms${editingRoom ? `/${editingRoom.id}` : ""}`,
-          {
-            number: data.number,
-            floorId: Number(data.floorId),
-            roomTypeId: Number(data.roomTypeId),
-            cleanliness: data.cleanliness,
-            operationalStatus: data.operationalStatus,
-            active: data.active === "on",
-            version: editingRoom?.version,
-          },
-          editingRoom ? "PUT" : "POST",
-        );
+        const room = {
+          number: data.number,
+          floorId: Number(data.floorId),
+          roomTypeId: Number(data.roomTypeId),
+          cleanliness: data.cleanliness,
+          operationalStatus: data.operationalStatus,
+          active: data.active === "on",
+          version: editingRoom?.version,
+        };
+        const suffix = editingRoom ? `/${editingRoom.id}` : "";
+        const method = editingRoom ? "PUT" : "POST";
+        if (owner && photoDraft !== null) {
+          const multipart = new FormData();
+          multipart.append("room", new Blob([JSON.stringify(room)], { type: "application/json" }));
+          multipart.append("order", new Blob([JSON.stringify(photoDraft.map(photo => "id" in photo ? photo.id : null))],
+            { type: "application/json" }));
+          for (const photo of photoDraft) {
+            if ("file" in photo) multipart.append("photos", photo.file);
+          }
+          await save(`/api/v1/owner/room-photos/rooms${suffix}`, multipart, method);
+        } else {
+          await save(`/api/v1/rooms${suffix}`, room, method);
+        }
       }
       form.reset();
       resetEditor();
@@ -196,11 +211,7 @@ export default function RoomCatalog() {
             ? room.operationalStatus === stateFilter
             : room.cleanliness === stateFilter)),
   );
-  const sortedFloors = [...floors].sort(
-    (a, b) =>
-      a.sortOrder - b.sortOrder ||
-      a.name.localeCompare(b.name, "vi", { numeric: true }),
-  );
+  const sortedFloors = [...floors].sort(compareFloors);
   const selected = editing || editingFloor || editingRoom;
   const title =
     tab === "types" ? "Loại phòng" : tab === "floors" ? "Tầng" : "Phòng";
@@ -423,6 +434,8 @@ export default function RoomCatalog() {
                     />
                     Đang sử dụng
                   </label>
+                  {owner && <RoomPhotoEditor key={editingRoom?.id ?? "new"} roomId={editingRoom?.id}
+                    busy={busy} onChange={setPhotoDraft} />}
                 </>
               )}
               {tab === "types" && <RoomRate key={editing?.id ?? "new"} id={editing?.id} />}

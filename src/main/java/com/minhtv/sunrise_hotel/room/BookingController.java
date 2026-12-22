@@ -1,0 +1,402 @@
+package com.minhtv.sunrise_hotel.room;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.security.Principal;
+import java.sql.Timestamp;
+import java.time.*;
+import java.util.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/v1")
+public class BookingController {
+    static final String HAS_RESERVATION = """
+        exists (
+            select 1 from room_reservations reservation
+            where reservation.room_id=r.id
+                and reservation.starts_at < ? and reservation.ends_at > ?
+                and (reservation.status='CONFIRMED'
+                    or (reservation.status='HELD' and reservation.hold_expires_at > statement_timestamp()))
+        )
+        """;
+    private static final ZoneId HOTEL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final BigDecimal ZERO = BigDecimal.ZERO;
+    private static final String ROOM_RATES = """
+        select r.id, r.number, r.booking_capacity, t.name, t.description,
+            (select image.id from room_images image where image.room_id=r.id and image.position=0) as cover_id,
+            rate.first_hour, rate.next_hour, rate.day_price, rate.night_price,
+            rate.early_first, rate.early_next, rate.late_first, rate.late_next
+        from rooms r join room_types t on t.id=r.room_type_id join room_rates rate on rate.room_type_id=t.id
+        where r.active and t.active and r.operational_status='IN_SERVICE'
+        """;
+    private final JdbcTemplate jdbc;
+    private final tools.jackson.databind.json.JsonMapper json =
+        tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build();
+
+    public BookingController(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    public record Settings(boolean depositRequired,
+        @NotNull @Pattern(regexp="FIRST_UNIT|PERCENT|FIXED") String depositMethod,
+        @NotNull @DecimalMin("0") @Digits(integer=13, fraction=2) BigDecimal depositValue,
+        @NotNull @DecimalMin("0") @Digits(integer=15, fraction=0) BigDecimal depositMin,
+        @DecimalMin("0") @Digits(integer=15, fraction=0) BigDecimal depositMax,
+        LocalTime dayIn, LocalTime dayOut, LocalTime nightIn, LocalTime nightOut) {}
+    public record Publication(boolean published, @Min(1) @Max(100) Integer capacity) {}
+    public record RoomPublication(@NotNull Long roomId, @NotNull @Valid Publication publication) {}
+    public record PublicationBatch(@NotEmpty List<@NotNull @Valid RoomPublication> rooms) {}
+    public record Interval(@NotNull Instant startsAt, @NotNull Instant endsAt,
+        @NotNull @Pattern(regexp="HOUR|DAY|NIGHT") String mode) {}
+    public record Choice(@NotNull Long roomId, @NotNull @Valid Interval interval) {}
+    public record Selection(@NotNull @Min(1) @Max(1000) Integer guests,
+        @NotEmpty @Size(max=100) List<@NotNull @Valid Choice> rooms) {}
+    public record CreateBooking(@NotNull UUID requestId, @NotNull @Valid Selection selection,
+        @NotBlank @Size(max=200) String guestName, @NotBlank @Size(max=40) String phone,
+        boolean requestDeposit, @NotNull BigDecimal expectedTotal, @NotNull BigDecimal expectedDeposit) {}
+    public record Deposit(@NotNull @DecimalMin("1") @Digits(integer=18, fraction=0) BigDecimal amount) {}
+    public record PricePart(String label, LocalDate date, BigDecimal unitPrice, long quantity) {}
+    public record Price(String mode, List<PricePart> parts, BigDecimal total, BigDecimal depositBase) {}
+    public record RoomOption(Long id, String number, String type, String description, Integer capacity, Long coverId, Price price) {}
+    public record Quote(List<RoomOption> rooms, BigDecimal total, BigDecimal deposit, boolean depositRequired,
+        String depositMethod, int capacity) {}
+    public record SettingsStatus(boolean configured, List<String> modes) {}
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ProblemDetail problem(ResponseStatusException exception) { return exception.getBody(); }
+
+    private ResponseStatusException bad(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private ResponseStatusException conflict(String message) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, message);
+    }
+
+    @GetMapping("/owner/booking-settings")
+    public Settings getSettings() { return settings(); }
+
+    @PutMapping("/owner/booking-settings")
+    public Settings updateSettings(@Valid @RequestBody Settings input) {
+        if ((input.depositMethod().equals("PERCENT") && input.depositValue().compareTo(BigDecimal.valueOf(100)) > 0)
+                || (input.depositMethod().equals("FIXED") && input.depositValue().stripTrailingZeros().scale() > 0)
+                || (input.depositMax() != null && input.depositMax().compareTo(input.depositMin()) < 0)) {
+            throw bad("Cấu hình tiền cọc không hợp lệ.");
+        }
+        if ((input.dayIn() == null) != (input.dayOut() == null)
+                || (input.nightIn() == null) != (input.nightOut() == null)
+                || (input.nightIn() != null && input.nightIn().equals(input.nightOut()))) {
+            throw bad("Nhập đủ giờ bắt đầu và kết thúc của từng gói.");
+        }
+        jdbc.update("""
+            insert into booking_settings values (1,?,?,?,?,?,?,?,?,?)
+            on conflict (id) do update set deposit_required=excluded.deposit_required, deposit_method=excluded.deposit_method,
+                 deposit_value=excluded.deposit_value, deposit_min=excluded.deposit_min, deposit_max=excluded.deposit_max,
+                 day_in=excluded.day_in, day_out=excluded.day_out, night_in=excluded.night_in, night_out=excluded.night_out
+            """, input.depositRequired(), input.depositMethod(), input.depositValue(), input.depositMin(), input.depositMax(),
+            input.dayIn(), input.dayOut(), input.nightIn(), input.nightOut());
+        return input;
+    }
+
+    private Settings settings() {
+        return jdbc.query("select * from booking_settings where id=1", (r, i) -> new Settings(
+            r.getBoolean("deposit_required"), r.getString("deposit_method"), r.getBigDecimal("deposit_value"),
+            r.getBigDecimal("deposit_min"), r.getBigDecimal("deposit_max"), r.getObject("day_in", LocalTime.class),
+            r.getObject("day_out", LocalTime.class), r.getObject("night_in", LocalTime.class),
+            r.getObject("night_out", LocalTime.class))).stream().findFirst().orElse(null);
+    }
+
+    @GetMapping("/public/bookings/settings")
+    public SettingsStatus settingsStatus() {
+        var config = settings();
+        var modes = new ArrayList<>(List.of("HOUR"));
+        if (config != null && config.dayIn() != null) modes.add("DAY");
+        if (config != null && config.nightIn() != null && config.dayIn() != null) modes.add("NIGHT");
+        return new SettingsStatus(config != null, modes);
+    }
+
+    @GetMapping("/reception/booking-publication")
+    public List<Map<String,Object>> publications() {
+        return jdbc.queryForList("""
+            select r.id,r.number,r.booking_published as published,r.booking_capacity as capacity,t.name as type,
+                (r.active and t.active and r.operational_status='IN_SERVICE'
+                 and exists(select 1 from room_rates rate where rate.room_type_id=t.id)) as eligible
+            from rooms r join room_types t on t.id=r.room_type_id order by r.number,r.id
+            """);
+    }
+
+    @PutMapping("/reception/booking-publication/{roomId}")
+    public void publish(@PathVariable Long roomId, @Valid @RequestBody Publication input) {
+        if (input.published() && input.capacity() == null) throw bad("Nhập sức chứa trước khi đăng phòng.");
+        int updated = jdbc.update("""
+            update rooms r set booking_published=?,booking_capacity=? where r.id=? and
+            (not ? or (r.active and r.operational_status='IN_SERVICE' and exists
+               (select 1 from room_types t join room_rates rate on rate.room_type_id=t.id where t.id=r.room_type_id and t.active)))
+            """, input.published(), input.capacity(), roomId, input.published());
+        if (updated == 0) throw conflict("Phòng không còn đủ điều kiện đăng.");
+    }
+
+    @PutMapping("/reception/booking-publication")
+    @Transactional
+    public void publishAll(@Valid @RequestBody PublicationBatch input) {
+        if (input.rooms().stream().map(RoomPublication::roomId).distinct().count() != input.rooms().size()) {
+            throw bad("Danh sách lưu có phòng bị trùng.");
+        }
+        for (var room : input.rooms().stream().sorted(Comparator.comparing(RoomPublication::roomId)).toList()) {
+            publish(room.roomId(), room.publication());
+        }
+    }
+
+    @GetMapping({"/reception/bookings/availability", "/public/bookings/availability"})
+    public List<RoomOption> availability(@RequestParam Instant startsAt, @RequestParam Instant endsAt,
+            @RequestParam String mode, @RequestParam(defaultValue="1") int guests,
+            @RequestParam(defaultValue="1") int count, jakarta.servlet.http.HttpServletRequest request) {
+        boolean online = isOnline(request);
+        var config = requireSettings();
+        var interval = new Interval(startsAt, endsAt, mode);
+        validateInterval(interval, Instant.now());
+        if (guests < 1 || guests > 1000 || count < 1 || count > 100) throw bad("Số khách hoặc số phòng không hợp lệ.");
+        var rooms = jdbc.queryForList(ROOM_RATES + availabilitySql(online) + " order by r.number,r.id",
+            Timestamp.from(endsAt), Timestamp.from(startsAt), Timestamp.from(startsAt))
+            .stream().map(row -> option(row, interval, config)).toList();
+        if (!online) return rooms;
+        var byCapacity = rooms.stream().sorted(Comparator.comparing(RoomOption::capacity).reversed()).toList();
+        if (byCapacity.size() < count) return List.of();
+        int largest = byCapacity.stream().limit(count - 1L).mapToInt(RoomOption::capacity).sum();
+        int last = byCapacity.get(count - 1).capacity();
+        if (largest + last < guests) return List.of();
+        return rooms.stream().filter(room -> largest + Math.min(last, room.capacity()) >= guests).toList();
+    }
+
+    @PostMapping({"/reception/bookings/quote", "/public/bookings/quote"})
+    @Transactional(readOnly=true)
+    public Quote quote(@Valid @RequestBody Selection input, jakarta.servlet.http.HttpServletRequest request) {
+        return quote(input, requireSettings(), isOnline(request), Instant.now());
+    }
+
+    @PostMapping({"/reception/bookings", "/public/bookings"})
+    @Transactional
+    public Map<String,Object> create(@Valid @RequestBody CreateBooking input,
+            jakarta.servlet.http.HttpServletRequest request, Principal actor) {
+        boolean online = isOnline(request);
+        validateDistinctRooms(input.selection());
+        for (var id : input.selection().rooms().stream().map(Choice::roomId).sorted().toList()) {
+            lockRoom(id);
+        }
+        var requestId = input.requestId();
+        jdbc.query("select pg_advisory_xact_lock(hashtextextended(cast(? as text), 0))", rs -> {}, requestId);
+        var previous = jdbc.queryForList("select id, channel, guest_name, phone from booking_orders where request_id=?", requestId);
+        var channel = online ? "ONLINE" : "RECEPTION";
+        if (!previous.isEmpty()) {
+            var existing = previous.getFirst();
+            if (!channel.equals(existing.get("channel")) || !input.guestName().trim().equals(existing.get("guest_name"))
+                    || !input.phone().trim().equals(existing.get("phone"))) {
+                throw conflict("Yêu cầu đặt phòng đã được xử lý với thông tin khác.");
+            }
+            return receipt((Long)existing.get("id"));
+        }
+        var now = Instant.now();
+        var bill = quote(input.selection(), requireSettings(), online, now);
+        if (bill.total().compareTo(input.expectedTotal()) != 0 || bill.deposit().compareTo(input.expectedDeposit()) != 0) {
+            throw conflict("Giá hoặc chính sách cọc đã thay đổi. Hãy kiểm tra lại bảng giá.");
+        }
+        boolean hold = bill.deposit().signum() > 0 && (bill.depositRequired() || input.requestDeposit());
+        var holdUntil = hold ? now.plus(Duration.ofMinutes(5)) : null;
+        if (holdUntil != null) {
+            var arrival = input.selection().rooms().stream().map(choice -> choice.interval().startsAt()).min(Instant::compareTo).orElseThrow();
+            if (arrival.isAfter(now) && arrival.isBefore(holdUntil)) holdUntil = arrival;
+        }
+        var bookingId = jdbc.queryForObject("""
+            insert into booking_orders(code,request_id,channel,guest_name,phone,guests,total,deposit_due,created_by,confirmed_at)
+            values (?,?,?,?,?,?,?,?,?,?) returning id
+            """, Long.class, UUID.randomUUID(), requestId, channel, input.guestName().trim(), input.phone().trim(),
+            input.selection().guests(), bill.total(), hold ? bill.deposit() : ZERO,
+            online || actor == null ? null : actor.getName(), hold ? null : Timestamp.from(now));
+        for (int i = 0; i < bill.rooms().size(); i++) {
+            var room = bill.rooms().get(i);
+            var interval = input.selection().rooms().get(i).interval();
+            jdbc.update("""
+                insert into room_reservations(room_id,starts_at,ends_at,status,hold_expires_at,booking_id,price_snapshot)
+                values (?,?,?,?,?,?,cast(? as jsonb))
+                """, room.id(), Timestamp.from(interval.startsAt()), Timestamp.from(interval.endsAt()), hold ? "HELD" : "CONFIRMED",
+                hold ? Timestamp.from(holdUntil) : null, bookingId, json.writeValueAsString(room.price()));
+        }
+        return receipt(bookingId);
+    }
+
+    @GetMapping("/reception/bookings")
+    public List<Map<String,Object>> recent() {
+        return jdbc.queryForList("select id from booking_orders order by id desc limit 100", Long.class)
+            .stream().map(this::receipt).toList();
+    }
+
+    @PostMapping("/reception/bookings/{id}/deposit")
+    @Transactional
+    public Map<String,Object> confirmDeposit(@PathVariable Long id, @Valid @RequestBody Deposit input, Principal actor) {
+        for (var room : jdbc.queryForList("select room_id from room_reservations where booking_id=? order by room_id", Long.class, id)) {
+            lockRoom(room);
+        }
+        var booking = receipt(id);
+        if (!booking.get("status").equals("HELD")) throw conflict("Phiếu giữ phòng đã hết hạn hoặc đã xác nhận.");
+        if (input.amount().compareTo((BigDecimal)booking.get("deposit_due")) < 0) {
+            throw bad("Số tiền thực nhận phải đạt mức cọc yêu cầu.");
+        }
+        int confirmed = jdbc.update("""
+            update room_reservations set status='CONFIRMED',hold_expires_at=null
+            where booking_id=? and status='HELD' and hold_expires_at > statement_timestamp()
+            """, id);
+        if (confirmed == 0) throw conflict("Phiếu giữ phòng đã hết hạn.");
+        jdbc.update("update booking_orders set deposit_paid=?,deposit_actor=?,deposit_at=now(),confirmed_at=now() where id=?",
+            input.amount(), actor.getName(), id);
+        return receipt(id);
+    }
+
+    private Map<String,Object> receipt(Long id) {
+        var rows = jdbc.queryForList("""
+            select id,code,channel,guest_name,phone,guests,total,deposit_due,deposit_paid,created_at,
+              case when confirmed_at is not null then 'CONFIRMED'
+                when exists(select 1 from room_reservations rr where rr.booking_id=b.id and rr.hold_expires_at>statement_timestamp())
+                then 'HELD' else 'EXPIRED' end as status,
+              (select min(hold_expires_at) from room_reservations rr where rr.booking_id=b.id) as expires_at
+            from booking_orders b where id=?
+            """, id);
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu đặt phòng.");
+        var result = rows.getFirst();
+        result.put("rooms", jdbc.queryForList("""
+            select r.number,t.name as type, rr.starts_at,rr.ends_at,rr.price_snapshot->>'mode' as mode,
+                (rr.price_snapshot->>'total')::numeric as total
+            from room_reservations rr join rooms r on r.id=rr.room_id join room_types t on t.id=r.room_type_id
+            where rr.booking_id=? order by rr.id
+            """, id));
+        return result;
+    }
+
+    private Quote quote(Selection input, Settings config, boolean online, Instant now) {
+        validateDistinctRooms(input);
+        var options = new ArrayList<RoomOption>();
+        for (var choice : input.rooms()) {
+            var interval = choice.interval();
+            validateInterval(interval, now);
+            var rows = jdbc.queryForList(ROOM_RATES + availabilitySql(online) + " and r.id=?",
+                Timestamp.from(interval.endsAt()), Timestamp.from(interval.startsAt()), Timestamp.from(interval.startsAt()), choice.roomId());
+            if (rows.isEmpty()) throw conflict("Một phòng không còn trống trong khoảng đã chọn. Hãy tìm lại phòng.");
+            options.add(option(rows.getFirst(), interval, config));
+        }
+        if (online && input.rooms().stream().map(Choice::interval).distinct().count() != 1) {
+            throw bad("Các phòng đặt trực tuyến phải có cùng thời gian lưu trú.");
+        }
+        var capacity = options.stream().map(RoomOption::capacity).filter(Objects::nonNull).mapToInt(Integer::intValue).sum();
+        if (online && capacity < input.guests()) throw bad("Các phòng đã chọn không đủ sức chứa.");
+        var total = options.stream().map(room -> room.price().total()).reduce(ZERO, BigDecimal::add);
+        var deposit = switch (config.depositMethod()) {
+            case "FIXED" -> config.depositValue();
+            case "PERCENT" -> {
+                var proportional = total.multiply(config.depositValue()).movePointLeft(2).max(config.depositMin());
+                yield config.depositMax() == null ? proportional : proportional.min(config.depositMax());
+            }
+            default -> options.stream().map(room -> room.price().depositBase()).reduce(ZERO, BigDecimal::add);
+        };
+        deposit = deposit.min(total).setScale(0, RoundingMode.HALF_UP);
+        return new Quote(options, total, deposit, config.depositRequired(), config.depositMethod(), capacity);
+    }
+
+    private String availabilitySql(boolean online) {
+        return (online ? " and r.booking_published and r.booking_capacity is not null " : "") +
+            " and not " + HAS_RESERVATION + """
+            and not exists (select 1 from stays s where s.room_id=r.id and s.checked_out is null
+                and (s.expected_out > ? or s.expected_out <= statement_timestamp()))
+            """;
+    }
+
+    private void validateDistinctRooms(Selection input) {
+        if (input.rooms().stream().map(Choice::roomId).distinct().count() != input.rooms().size()) {
+            throw bad("Mỗi phòng chỉ được chọn một lần trong phiếu.");
+        }
+    }
+
+    private void lockRoom(Long roomId) {
+        if (jdbc.queryForList("select id from rooms where id=? for update", Long.class, roomId).isEmpty())
+            throw conflict("Không tìm thấy phòng.");
+    }
+
+    private void validateInterval(Interval interval, Instant now) {
+        if (interval.startsAt().isBefore(now.truncatedTo(java.time.temporal.ChronoUnit.MINUTES))
+                || !interval.endsAt().isAfter(interval.startsAt()) || !interval.endsAt().isAfter(now)
+                || Duration.between(interval.startsAt(), interval.endsAt()).compareTo(Duration.ofDays(366)) > 0) {
+            throw bad("Chọn giờ đến từ hiện tại, giờ đi sau giờ đến và thời gian lưu trú tối đa 366 ngày.");
+        }
+    }
+
+    private boolean isOnline(jakarta.servlet.http.HttpServletRequest request) {
+        return request.getServletPath().startsWith("/api/v1/public/");
+    }
+
+    private Settings requireSettings() {
+        var config = settings();
+        if (config == null) throw conflict("Khách sạn chưa hoàn tất cấu hình đặt phòng.");
+        return config;
+    }
+
+    private RoomOption option(Map<String,Object> room, Interval interval, Settings config) {
+        return new RoomOption((Long)room.get("id"), (String)room.get("number"),
+            (String)room.get("name"), (String)room.get("description"), (Integer)room.get("booking_capacity"), (Long)room.get("cover_id"),
+            price(room, interval, config));
+    }
+
+    private Price price(Map<String,Object> rate, Interval interval, Settings config) {
+        var start = interval.startsAt().atZone(HOTEL_ZONE).toLocalDateTime();
+        var end = interval.endsAt().atZone(HOTEL_ZONE).toLocalDateTime();
+        var date = start.toLocalDate();
+        var parts = new ArrayList<PricePart>();
+        String mode = interval.mode();
+        BigDecimal base;
+        switch (mode) {
+            case "HOUR" -> {
+                base = (BigDecimal)rate.get("first_hour");
+                addHourly(parts, rate, "Giờ thuê", "first_hour", "next_hour", date, Duration.between(start, end), true);
+            }
+            case "DAY", "NIGHT" -> {
+                if (config.dayIn() == null || (mode.equals("NIGHT") && config.nightIn() == null)) {
+                    throw bad("Chủ khách sạn cần cấu hình giờ chuẩn của gói thuê.");
+                }
+                if (mode.equals("NIGHT")) {
+                    boolean overnight = !config.nightOut().isAfter(config.nightIn());
+                    var nightDate = overnight && start.toLocalTime().isBefore(config.nightOut()) ? date.minusDays(1) : date;
+                    var nightStart = nightDate.atTime(config.nightIn());
+                    var nightEnd = nightDate.plusDays(overnight ? 1 : 0).atTime(config.nightOut());
+                    if (!start.isBefore(nightStart) && !end.isAfter(nightEnd)) {
+                        base = (BigDecimal)rate.get("night_price");
+                        parts.add(new PricePart("Tiền đêm", nightDate, base, 1));
+                        return new Price(mode, parts, base, base);
+                    }
+                    mode = "DAY";
+                }
+                base = (BigDecimal)rate.get("day_price");
+                long days = Math.max(1, java.time.temporal.ChronoUnit.DAYS.between(date, end.toLocalDate()));
+                for (long day = 0; day < days; day++) parts.add(new PricePart("Tiền ngày", date.plusDays(day), base, 1));
+                addHourly(parts, rate, "Nhận sớm", "early_first", "early_next", date,
+                    Duration.between(start, date.atTime(config.dayIn())), false);
+                addHourly(parts, rate, "Trả muộn", "late_first", "late_next", end.toLocalDate(),
+                    Duration.between(date.plusDays(days).atTime(config.dayOut()), end), false);
+            }
+            default -> throw bad("Gói thuê không hợp lệ.");
+        }
+        var total = parts.stream().map(part -> part.unitPrice().multiply(BigDecimal.valueOf(part.quantity()))).reduce(ZERO, BigDecimal::add);
+        var depositBase = mode.equals("DAY") ? (BigDecimal)rate.get("night_price") : base;
+        return new Price(mode, parts, total, depositBase);
+    }
+
+    private void addHourly(List<PricePart> parts, Map<String,Object> rate, String label, String first, String next,
+            LocalDate date, Duration duration, boolean atLeastOne) {
+        long units = Math.max(atLeastOne ? 1 : 0, (duration.getSeconds() + 1800) / 3600);
+        if (units == 0) return;
+        parts.add(new PricePart(label + " · giờ đầu", date, (BigDecimal)rate.get(first), 1));
+        if (units > 1) parts.add(new PricePart(label + " · giờ tiếp", date, (BigDecimal)rate.get(next), units - 1));
+    }
+}
