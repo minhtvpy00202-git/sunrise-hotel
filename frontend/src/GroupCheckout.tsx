@@ -149,7 +149,7 @@ export default function GroupCheckout({ groupId, roomId, onClose, onSaved }: {
       onClose={() => setChargeBillId(undefined)}>
       <form onSubmit={addCharge}>
         {chargeError && <p role="alert">{chargeError}</p>}
-        <fieldset disabled={busy} className="group-room-picker">
+        <fieldset disabled={busy} className="group-room-picker room-charge-picker">
           <legend>Hàng hóa và dịch vụ</legend>
           <SalePicker draft={draft} onChange={setDraft} />
         </fieldset>

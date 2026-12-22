@@ -32,10 +32,37 @@ public class ReceptionController {
         var activeStays = jdbc.query("select room_id, group_id from stays where checked_out is null",
             (rs, rowNum) -> new ActiveStay(rs.getLong("room_id"), rs.getObject("group_id", UUID.class)))
             .stream().collect(Collectors.toMap(ActiveStay::roomId, stay -> stay));
-        return rooms.findAll().stream().map(room -> new RoomState(room,
+        return rooms.findForReceptionBoard().stream().map(room -> new RoomState(room,
             !room.active || !room.roomType.active || !room.operationalStatus.equals("IN_SERVICE")
                 ? "UNAVAILABLE" : "AVAILABLE",
             activeStays.containsKey(room.id), activeStays.getOrDefault(room.id, new ActiveStay(room.id, null)).groupId())).toList();
+    }
+
+    public record BoardFloor(long id, String name, int sortOrder) {}
+    public record BoardRoomType(String name) {}
+    public record BoardRoom(long id, String number, long version, boolean active, String cleanliness,
+        String operationalStatus, String presence, BoardFloor floor, BoardRoomType roomType) {}
+    public record BoardRoomState(BoardRoom room, String bookingStatus, boolean hasActiveStay, UUID stayGroupId) {}
+
+    @GetMapping("/board")
+    @Transactional(readOnly=true)
+    public List<BoardRoomState> receptionBoard() {
+        return jdbc.query("""
+            select r.id, r.number, r.version, r.active, r.cleanliness, r.operational_status, r.presence,
+                f.id as floor_id, f.name as floor_name, f.sort_order, t.name as type_name,
+                (r.active and t.active and r.operational_status='IN_SERVICE') as available,
+                (s.id is not null) as has_active_stay, s.group_id
+            from rooms r
+            join floors f on f.id=r.floor_id
+            join room_types t on t.id=r.room_type_id
+            left join stays s on s.room_id=r.id and s.checked_out is null
+            """, (row, index) -> new BoardRoomState(
+                new BoardRoom(row.getLong("id"), row.getString("number"), row.getLong("version"),
+                    row.getBoolean("active"), row.getString("cleanliness"), row.getString("operational_status"),
+                    row.getString("presence"), new BoardFloor(row.getLong("floor_id"), row.getString("floor_name"),
+                        row.getInt("sort_order")), new BoardRoomType(row.getString("type_name"))),
+                row.getBoolean("available") ? "AVAILABLE" : "UNAVAILABLE",
+                row.getBoolean("has_active_stay"), row.getObject("group_id", UUID.class)));
     }
 
     @PutMapping("/rooms/{id}/cleanliness")
@@ -47,9 +74,11 @@ public class ReceptionController {
     public record StatusInput(@NotNull @Pattern(regexp="CLEAN|DIRTY|MAINTENANCE|IN_SERVICE|VACANT|OCCUPIED|OUT") String status,
         @NotNull Long version) {}
 
+    public record UpdatedStatus(String cleanliness, String presence, String operationalStatus, long version, String bookingStatus) {}
+
     @PutMapping("/rooms/{id}/status")
     @Transactional
-    public void status(@PathVariable Long id, @Valid @RequestBody StatusInput input,
+    public UpdatedStatus status(@PathVariable Long id, @Valid @RequestBody StatusInput input,
             java.security.Principal actor) {
         var room = rooms.findById(id).orElseThrow(() ->
             new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phòng"));
@@ -85,6 +114,8 @@ public class ReceptionController {
             values (?, ?, jsonb_build_object('cleanliness', cast(? as text), 'presence', cast(? as text),
                 'operationalStatus', cast(? as text), 'version', cast(? as bigint)))
             """, room.id, actor.getName(), room.cleanliness, room.presence, room.operationalStatus, room.version);
+        return new UpdatedStatus(room.cleanliness, room.presence, room.operationalStatus, room.version,
+            room.active && room.roomType.active && room.operationalStatus.equals("IN_SERVICE") ? "AVAILABLE" : "UNAVAILABLE");
     }
 
 }

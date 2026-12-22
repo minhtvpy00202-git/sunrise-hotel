@@ -18,7 +18,7 @@ export async function postStay(path: string, payload: object) {
 }
 
 export function readGuest(data: FormData, prefix = '') {
-  return Object.fromEntries(['kind', 'name', 'birthDate', 'gender', 'document', 'nationality', 'address']
+  return Object.fromEntries(['kind', 'name', 'birthDate', 'gender', 'document', 'nationality', 'address', 'phone']
     .map(field => [field, data.get(prefix + field)]))
 }
 

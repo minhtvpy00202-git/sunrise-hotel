@@ -23,11 +23,16 @@ public class BookingController {
             select 1 from room_reservations reservation
             where reservation.room_id=r.id
                 and reservation.starts_at < ? and reservation.ends_at > ?
+                and not exists (select 1 from stays used where used.reservation_id=reservation.id)
                 and (reservation.status='CONFIRMED'
                     or (reservation.status='HELD' and reservation.hold_expires_at > statement_timestamp()))
         )
         """;
-    private static final ZoneId HOTEL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    static final String RATE_SNAPSHOT = """
+        select (to_jsonb(r) || jsonb_build_object('day_in', config.day_in, 'day_out', config.day_out,
+            'night_in', config.night_in, 'night_out', config.night_out))::text
+        from room_rates r left join booking_settings config on config.id=1 where r.room_type_id=
+        """;
     private static final BigDecimal ZERO = BigDecimal.ZERO;
     private static final String ROOM_RATES = """
         select r.id, r.number, r.booking_capacity, t.name, t.description,
@@ -52,18 +57,16 @@ public class BookingController {
     public record Publication(boolean published, @Min(1) @Max(100) Integer capacity) {}
     public record RoomPublication(@NotNull Long roomId, @NotNull @Valid Publication publication) {}
     public record PublicationBatch(@NotEmpty List<@NotNull @Valid RoomPublication> rooms) {}
-    public record Interval(@NotNull Instant startsAt, @NotNull Instant endsAt,
-        @NotNull @Pattern(regexp="HOUR|DAY|NIGHT") String mode) {}
+    public record Interval(@NotNull Instant startsAt, @NotNull Instant endsAt) {}
     public record Choice(@NotNull Long roomId, @NotNull @Valid Interval interval) {}
     public record Selection(@NotNull @Min(1) @Max(1000) Integer guests,
         @NotEmpty @Size(max=100) List<@NotNull @Valid Choice> rooms) {}
     public record CreateBooking(@NotNull UUID requestId, @NotNull @Valid Selection selection,
         @NotBlank @Size(max=200) String guestName, @NotBlank @Size(max=40) String phone,
         boolean requestDeposit, @NotNull BigDecimal expectedTotal, @NotNull BigDecimal expectedDeposit) {}
-    public record Deposit(@NotNull @DecimalMin("1") @Digits(integer=18, fraction=0) BigDecimal amount) {}
-    public record PricePart(String label, LocalDate date, BigDecimal unitPrice, long quantity) {}
-    public record Price(String mode, List<PricePart> parts, BigDecimal total, BigDecimal depositBase) {}
-    public record RoomOption(Long id, String number, String type, String description, Integer capacity, Long coverId, Price price) {}
+    public record Deposit(@NotNull @DecimalMin("1") @Digits(integer=18, fraction=0) BigDecimal amount,
+        @NotNull @Pattern(regexp="CASH|TRANSFER") String paymentMethod) {}
+    public record RoomOption(Long id, String number, String type, String description, Integer capacity, Long coverId, RentalPricing.Price price) {}
     public record Quote(List<RoomOption> rooms, BigDecimal total, BigDecimal deposit, boolean depositRequired,
         String depositMethod, int capacity) {}
     public record SettingsStatus(boolean configured, List<String> modes) {}
@@ -155,11 +158,11 @@ public class BookingController {
 
     @GetMapping({"/reception/bookings/availability", "/public/bookings/availability"})
     public List<RoomOption> availability(@RequestParam Instant startsAt, @RequestParam Instant endsAt,
-            @RequestParam String mode, @RequestParam(defaultValue="1") int guests,
+            @RequestParam(defaultValue="1") int guests,
             @RequestParam(defaultValue="1") int count, jakarta.servlet.http.HttpServletRequest request) {
         boolean online = isOnline(request);
         var config = requireSettings();
-        var interval = new Interval(startsAt, endsAt, mode);
+        var interval = new Interval(startsAt, endsAt);
         validateInterval(interval, Instant.now());
         if (guests < 1 || guests > 1000 || count < 1 || count > 100) throw bad("Số khách hoặc số phòng không hợp lệ.");
         var rooms = jdbc.queryForList(ROOM_RATES + availabilitySql(online) + " order by r.number,r.id",
@@ -212,20 +215,22 @@ public class BookingController {
             var arrival = input.selection().rooms().stream().map(choice -> choice.interval().startsAt()).min(Instant::compareTo).orElseThrow();
             if (arrival.isAfter(now) && arrival.isBefore(holdUntil)) holdUntil = arrival;
         }
+        String customer = online && actor instanceof org.springframework.security.core.Authentication authentication
+                && authentication.getAuthorities().stream().anyMatch(role -> role.getAuthority().equals("ROLE_CUSTOMER"))
+            ? actor.getName() : null;
         var bookingId = jdbc.queryForObject("""
-            insert into booking_orders(code,request_id,channel,guest_name,phone,guests,total,deposit_due,created_by,confirmed_at)
-            values (?,?,?,?,?,?,?,?,?,?) returning id
+            insert into booking_orders(code,request_id,channel,guest_name,phone,guests,total,deposit_due,created_by,confirmed_at,customer_username)
+            values (?,?,?,?,?,?,?,?,?,?,?) returning id
             """, Long.class, UUID.randomUUID(), requestId, channel, input.guestName().trim(), input.phone().trim(),
             input.selection().guests(), bill.total(), hold ? bill.deposit() : ZERO,
-            online || actor == null ? null : actor.getName(), hold ? null : Timestamp.from(now));
+            online || actor == null ? null : actor.getName(), hold ? null : Timestamp.from(now), customer);
         for (int i = 0; i < bill.rooms().size(); i++) {
             var room = bill.rooms().get(i);
             var interval = input.selection().rooms().get(i).interval();
             jdbc.update("""
-                insert into room_reservations(room_id,starts_at,ends_at,status,hold_expires_at,booking_id,price_snapshot)
-                values (?,?,?,?,?,?,cast(? as jsonb))
-                """, room.id(), Timestamp.from(interval.startsAt()), Timestamp.from(interval.endsAt()), hold ? "HELD" : "CONFIRMED",
-                hold ? Timestamp.from(holdUntil) : null, bookingId, json.writeValueAsString(room.price()));
+                insert into room_reservations(room_id,starts_at,ends_at,status,hold_expires_at,booking_id,price_snapshot,rate_snapshot)
+                values (?,?,?,?,?,?,cast(? as jsonb),cast((""" + RATE_SNAPSHOT + "(select room_type_id from rooms where id=?)) as jsonb))", room.id(), Timestamp.from(interval.startsAt()), Timestamp.from(interval.endsAt()), hold ? "HELD" : "CONFIRMED",
+                hold ? Timestamp.from(holdUntil) : null, bookingId, json.writeValueAsString(room.price()), room.id());
         }
         return receipt(bookingId);
     }
@@ -252,8 +257,21 @@ public class BookingController {
             where booking_id=? and status='HELD' and hold_expires_at > statement_timestamp()
             """, id);
         if (confirmed == 0) throw conflict("Phiếu giữ phòng đã hết hạn.");
-        jdbc.update("update booking_orders set deposit_paid=?,deposit_actor=?,deposit_at=now(),confirmed_at=now() where id=?",
-            input.amount(), actor.getName(), id);
+        jdbc.update("update booking_orders set deposit_paid=?,deposit_payment_method=?,deposit_actor=?,deposit_at=now(),confirmed_at=now() where id=?",
+            input.amount(), input.paymentMethod(), actor.getName(), id);
+        return receipt(id);
+    }
+
+    @GetMapping("/revenue/deposits/{id}")
+    @Transactional(readOnly=true)
+    public Map<String,Object> depositBooking(@PathVariable Long id,
+            org.springframework.security.core.Authentication actor) {
+        boolean owner = actor.getAuthorities().stream().anyMatch(role -> role.getAuthority().equals("ROLE_OWNER"));
+        boolean visible = Boolean.TRUE.equals(jdbc.queryForObject("""
+            select exists(select 1 from booking_orders where id=? and deposit_paid>0
+                and deposit_at is not null and (? or deposit_actor=?))
+            """, Boolean.class, id, owner, actor.getName()));
+        if (!visible) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu đã nhận cọc.");
         return receipt(id);
     }
 
@@ -346,57 +364,8 @@ public class BookingController {
     private RoomOption option(Map<String,Object> room, Interval interval, Settings config) {
         return new RoomOption((Long)room.get("id"), (String)room.get("number"),
             (String)room.get("name"), (String)room.get("description"), (Integer)room.get("booking_capacity"), (Long)room.get("cover_id"),
-            price(room, interval, config));
+            RentalPricing.price(room, interval.startsAt(), interval.endsAt(),
+                config.dayIn(), config.dayOut(), config.nightIn(), config.nightOut()));
     }
 
-    private Price price(Map<String,Object> rate, Interval interval, Settings config) {
-        var start = interval.startsAt().atZone(HOTEL_ZONE).toLocalDateTime();
-        var end = interval.endsAt().atZone(HOTEL_ZONE).toLocalDateTime();
-        var date = start.toLocalDate();
-        var parts = new ArrayList<PricePart>();
-        String mode = interval.mode();
-        BigDecimal base;
-        switch (mode) {
-            case "HOUR" -> {
-                base = (BigDecimal)rate.get("first_hour");
-                addHourly(parts, rate, "Giờ thuê", "first_hour", "next_hour", date, Duration.between(start, end), true);
-            }
-            case "DAY", "NIGHT" -> {
-                if (config.dayIn() == null || (mode.equals("NIGHT") && config.nightIn() == null)) {
-                    throw bad("Chủ khách sạn cần cấu hình giờ chuẩn của gói thuê.");
-                }
-                if (mode.equals("NIGHT")) {
-                    boolean overnight = !config.nightOut().isAfter(config.nightIn());
-                    var nightDate = overnight && start.toLocalTime().isBefore(config.nightOut()) ? date.minusDays(1) : date;
-                    var nightStart = nightDate.atTime(config.nightIn());
-                    var nightEnd = nightDate.plusDays(overnight ? 1 : 0).atTime(config.nightOut());
-                    if (!start.isBefore(nightStart) && !end.isAfter(nightEnd)) {
-                        base = (BigDecimal)rate.get("night_price");
-                        parts.add(new PricePart("Tiền đêm", nightDate, base, 1));
-                        return new Price(mode, parts, base, base);
-                    }
-                    mode = "DAY";
-                }
-                base = (BigDecimal)rate.get("day_price");
-                long days = Math.max(1, java.time.temporal.ChronoUnit.DAYS.between(date, end.toLocalDate()));
-                for (long day = 0; day < days; day++) parts.add(new PricePart("Tiền ngày", date.plusDays(day), base, 1));
-                addHourly(parts, rate, "Nhận sớm", "early_first", "early_next", date,
-                    Duration.between(start, date.atTime(config.dayIn())), false);
-                addHourly(parts, rate, "Trả muộn", "late_first", "late_next", end.toLocalDate(),
-                    Duration.between(date.plusDays(days).atTime(config.dayOut()), end), false);
-            }
-            default -> throw bad("Gói thuê không hợp lệ.");
-        }
-        var total = parts.stream().map(part -> part.unitPrice().multiply(BigDecimal.valueOf(part.quantity()))).reduce(ZERO, BigDecimal::add);
-        var depositBase = mode.equals("DAY") ? (BigDecimal)rate.get("night_price") : base;
-        return new Price(mode, parts, total, depositBase);
-    }
-
-    private void addHourly(List<PricePart> parts, Map<String,Object> rate, String label, String first, String next,
-            LocalDate date, Duration duration, boolean atLeastOne) {
-        long units = Math.max(atLeastOne ? 1 : 0, (duration.getSeconds() + 1800) / 3600);
-        if (units == 0) return;
-        parts.add(new PricePart(label + " · giờ đầu", date, (BigDecimal)rate.get(first), 1));
-        if (units > 1) parts.add(new PricePart(label + " · giờ tiếp", date, (BigDecimal)rate.get(next), units - 1));
-    }
 }

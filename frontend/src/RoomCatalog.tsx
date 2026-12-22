@@ -53,7 +53,7 @@ async function readAll<T>(path: string): Promise<T[]> {
   }
   return result;
 }
-async function save(path: string, data: object, method = "POST") {
+async function save(path: string, data: object | undefined, method = "POST") {
   const tokenResponse = await fetch("/api/v1/session/csrf");
   if (!tokenResponse.ok)
     throw new Error("Phiên bảo mật bị gián đoạn. Hãy tải lại trang.");
@@ -61,7 +61,7 @@ async function save(path: string, data: object, method = "POST") {
   const response = await fetch(path, {
     method,
     headers: {
-      ...(data instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...(!data || data instanceof FormData ? {} : { "Content-Type": "application/json" }),
       [csrf.headerName]: csrf.token,
     },
     body: data instanceof FormData ? data : JSON.stringify(data),
@@ -72,7 +72,8 @@ async function save(path: string, data: object, method = "POST") {
       problem?.detail ||
         (response.status === 409
           ? "Dữ liệu trùng hoặc đã thay đổi. Hãy tải lại danh mục."
-          : "Chưa lưu được dữ liệu. Kiểm tra thông tin và quyền truy cập."),
+          : method === "DELETE" ? "Chưa xóa được mục này. Kiểm tra kết nối và quyền truy cập."
+            : "Chưa lưu được dữ liệu. Kiểm tra thông tin và quyền truy cập."),
     );
   }
 }
@@ -105,6 +106,8 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   async function load() {
     const [nextTypes, nextFloors, nextRooms] = await Promise.all([
       readAll<Type>("/api/v1/room-types"),
@@ -213,6 +216,36 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
   );
   const sortedFloors = [...floors].sort(compareFloors);
   const selected = editing || editingFloor || editingRoom;
+  const deleteLabel = editingRoom ? `phòng ${editingRoom.number}`
+    : editingFloor ? `tầng ${editingFloor.name}` : `loại phòng ${editing?.name ?? ""}`;
+
+  async function confirmDelete() {
+    if (!selected || busy) return;
+    setBusy(true);
+    setDeleteError("");
+    const collection = editingRoom ? "rooms" : editingFloor ? "floors" : "room-types";
+    try {
+      await save(`/api/v1/${collection}/${selected.id}?version=${selected.version}`, undefined, "DELETE");
+    } catch (failure) {
+      setDeleteError((failure as Error).message);
+      setBusy(false);
+      return;
+    }
+    if (editingRoom) setRooms(current => current.filter(room => room.id !== selected.id));
+    if (editingFloor) {
+      setFloors(current => current.filter(floor => floor.id !== selected.id));
+      if (floorFilter === String(selected.id)) setFloorFilter("");
+    }
+    if (editing) {
+      setTypes(current => current.filter(type => type.id !== selected.id));
+      if (typeFilter === String(selected.id)) setTypeFilter("");
+    }
+    setDeleting(false);
+    resetEditor();
+    setError("");
+    setNotice(`Đã xóa ${deleteLabel}.`);
+    setBusy(false);
+  }
   const title =
     tab === "types" ? "Loại phòng" : tab === "floors" ? "Tầng" : "Phòng";
   return (
@@ -258,7 +291,10 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
         <div
           className="catalog-list-layout"
         >
-          {editorOpen && <Modal title={selected ? `Sửa ${title.toLowerCase()}` : `Thêm ${title.toLowerCase()}`} busy={busy} wide={tab === "types"} onClose={resetEditor}>
+          {editorOpen && <Modal title={deleting ? (deleteError ? "Không thể xóa" : `Xác nhận xóa ${deleteLabel}`)
+            : selected ? `Sửa ${title.toLowerCase()}` : `Thêm ${title.toLowerCase()}`}
+            busy={busy} wide={tab === "types" && !deleting} onClose={deleting ? () => setDeleting(false) : resetEditor}>
+            <div hidden={deleting}>
             {error && <p role="alert" className="feedback">{error}</p>}
             <form
               className={tab === "types" ? "type-editor-form" : undefined}
@@ -440,6 +476,10 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
               )}
               {tab === "types" && <RoomRate key={editing?.id ?? "new"} id={editing?.id} />}
               <div className="form-actions">
+              {selected && <button type="button" className="catalog-delete" disabled={busy} onClick={() => {
+                setDeleteError("");
+                setDeleting(true);
+              }}>Xóa {title.toLowerCase()}</button>}
               <button className="primary" disabled={busy}>
                 {busy ? "Đang lưu…" : "Lưu"}
               </button>
@@ -450,6 +490,14 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
               )}
               </div>
             </form>
+            </div>
+            {deleting && (deleteError ? <p role="alert">{deleteError}</p> : <>
+              <p>Bạn có chắc muốn xóa {deleteLabel}? Thao tác này không thể hoàn tác.</p>
+              <div className="form-actions">
+                <button type="button" disabled={busy} onClick={() => setDeleting(false)}>Quay lại</button>
+                <button type="button" className="catalog-delete" disabled={busy} onClick={confirmDelete}>{busy ? "Đang xóa…" : "Xác nhận xóa"}</button>
+              </div>
+            </>)}
           </Modal>}
           <div className="list-panel">
             <div className="list-heading">

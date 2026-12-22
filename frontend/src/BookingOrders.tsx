@@ -9,6 +9,7 @@ export function BookingReceiptView({ receipt, online = false }: { receipt: Booki
   const status = receipt.status === 'CONFIRMED' ? 'Đã xác nhận' : receipt.status === 'HELD' ? 'Đang giữ phòng, chờ cọc' : 'Đã hết hạn giữ phòng'
   return <>
     <h2>Mã đặt phòng {receipt.code.slice(0, 8).toUpperCase()}</h2>
+    <details><summary>Mã đầy đủ</summary><p>{receipt.code}</p></details>
     <p><strong>{status}</strong>{receipt.status === 'HELD' && receipt.expires_at && ` · Hết hạn ${hotelDate(receipt.expires_at)}`}</p>
     <p>{receipt.guest_name} · {receipt.guests} khách · {receipt.rooms.length} phòng</p>
     <ul className="booking-receipt-rooms">{receipt.rooms.map((room, index) => <li key={index}>
@@ -34,11 +35,12 @@ export default function BookingOrders() {
 
   async function confirm(event: FormEvent<HTMLFormElement>, receipt: BookingReceipt) {
     event.preventDefault()
-    const amount = Number(new FormData(event.currentTarget).get('amount'))
+    const fields = new FormData(event.currentTarget)
+    const amount = Number(fields.get('amount'))
     setBusy(true)
     setMessage('')
     try {
-      const result = await bookingRequest<BookingReceipt>(`/reception/bookings/${receipt.id}/deposit`, 'POST', { amount })
+      const result = await bookingRequest<BookingReceipt>(`/reception/bookings/${receipt.id}/deposit`, 'POST', { amount, paymentMethod: fields.get('paymentMethod') })
       setOrders(current => current.map(order => order.id === result.id ? result : order))
       setMessage('Đã ghi nhận cọc và xác nhận đặt phòng.')
     } catch (error) {
@@ -63,6 +65,9 @@ export default function BookingOrders() {
       <BookingReceiptView receipt={receipt} />
       {receipt.status === 'HELD' && <form className="booking-fields" onSubmit={event => confirm(event, receipt)}>
         <label>Số tiền cọc thực nhận (đồng)<MoneyInput name="amount" min={receipt.deposit_due} defaultValue={receipt.deposit_due} /></label>
+        <label>Hình thức nhận cọc<select name="paymentMethod" required defaultValue="">
+          <option value="">Chọn hình thức</option><option value="CASH">Tiền mặt</option><option value="TRANSFER">Chuyển khoản</option>
+        </select></label>
         <button className="primary" disabled={busy}>Xác nhận đã nhận cọc</button>
       </form>}
     </article>)}</div>

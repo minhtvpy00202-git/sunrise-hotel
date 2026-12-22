@@ -125,7 +125,7 @@ export default function GroupCheckIn({ onClose, onSaved }: {
           </div>}
         </div>
         {availability.canCheckInNow && <div className="group-stay-actions">
-          <span aria-live="polite">Đã chọn {selectedRooms.length} phòng · Thuê giờ</span>
+          <span aria-live="polite">Đã chọn {selectedRooms.length} phòng</span>
           <button className="primary" disabled={!!busy || selectedRooms.length < 2}>
             {busy === 'checkin' ? 'Đang nhận phòng…' : 'Xác nhận check in đoàn'}
           </button>

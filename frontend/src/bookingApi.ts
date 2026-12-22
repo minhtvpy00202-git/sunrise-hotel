@@ -20,7 +20,7 @@ export const depositLabel: Record<string, string> = {
   FIRST_UNIT: 'Tổng giá giờ đầu hoặc một đêm của các phòng', PERCENT: 'Tỷ lệ trên tổng tiền phòng', FIXED: 'Số tiền cố định',
 }
 
-export type Interval = { startsAt: string; endsAt: string; mode: string }
+export type Interval = { startsAt: string; endsAt: string }
 export type RoomOption = { id: number; number: string | null; type: string; description: string | null; capacity: number | null; coverId: number | null;
   price: { mode: string; total: number; parts: { label: string; date: string; unitPrice: number; quantity: number }[] } }
 export type Quote = { rooms: RoomOption[]; total: number; deposit: number; depositRequired: boolean; depositMethod: string; capacity: number }

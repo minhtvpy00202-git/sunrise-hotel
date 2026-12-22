@@ -19,20 +19,25 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/api/v1/reception")
 public class StayController {
     private static final String ROOM_STAY = "/rooms/{roomId}/stay";
+    private static final ZoneId HOTEL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private final JdbcTemplate jdbc;
     private final HotelRoomRepository rooms;
     public StayController(JdbcTemplate jdbc, HotelRoomRepository rooms) { this.jdbc = jdbc; this.rooms = rooms; }
     public record Guest(@NotBlank String kind, @NotBlank @Size(max=200) String name,
-        @NotNull LocalDate birthDate, String gender, String document, String nationality, String address) {}
-    public record CheckIn(@NotNull Instant expectedOut, @NotNull @Pattern(regexp="HOUR|DAY|NIGHT") String mode,
-        @NotEmpty List<@NotNull @Valid Guest> guests, @NotNull Long version) {}
+        @NotNull LocalDate birthDate, String gender, String document, String nationality, String address,
+        @Size(max=40) String phone) {}
+    public record CheckIn(@NotNull Instant expectedOut,
+        @NotEmpty List<@NotNull @Valid Guest> guests, @NotNull Long version, @Pattern(regexp="(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?") String bookingCode) {}
     public record Charge(Long catalogId, @NotBlank @Size(max=200) String name, @NotBlank @Size(max=40) String unit,
         @NotNull @DecimalMin("0.001") @Digits(integer=9,fraction=3) BigDecimal quantity,
         @NotNull @DecimalMin("0") @Digits(integer=15,fraction=0) BigDecimal unitPrice,
         @NotNull UUID requestId, Long stayId) {}
     public record ChargeBatch(@NotNull Long stayId, @NotEmpty List<@NotNull @Valid Charge> charges) {}
     public record Checkout(@NotNull Long version, @NotNull @Pattern(regexp="CASH|TRANSFER") String method,
-        @NotNull BigDecimal expectedTotal, Long stayId) {}
+        @NotNull BigDecimal expectedTotal, Long stayId,
+        BigDecimal expectedBalance, BigDecimal expectedDepositExcess,
+        @DecimalMin("0") @Digits(integer=18, fraction=0) BigDecimal depositToApply,
+        @Pattern(regexp="REFUND|KEEP") String depositDecision) {}
 
     public record RoomCheckIn(@NotNull Long roomId, @NotNull Long version, Instant expectedOut,
         @NotEmpty List<@NotNull @Valid Guest> guests) {}
@@ -85,7 +90,7 @@ public class StayController {
             try {
                 var roomEnd = entry.expectedOut() == null ? input.expectedOut() : entry.expectedOut();
                 if (roomEnd.isAfter(input.expectedOut())) throw error("Giờ trả phòng vượt khoảng đã tra.");
-                openStay(room, new CheckIn(roomEnd, "HOUR", entry.guests(), entry.version()),
+                openStay(room, new CheckIn(roomEnd, entry.guests(), entry.version(), null),
                     actor, groupId, input.expectedIn(), input.expectedOut());
             } catch (ResponseStatusException e) {
                 throw error("Phòng " + room.number + ": " + e.getReason());
@@ -122,7 +127,7 @@ public class StayController {
             if (!groupId.equals(stay.get("group_id"))) {
                 throw error("Lượt lưu trú phòng " + room.number + " đã thay đổi. Hãy tải lại bảng kê.");
             }
-            bills.add(settle(room, stay, new Checkout(entry.version(), input.method(), entry.expectedTotal(), entry.stayId()),
+            bills.add(settle(room, stay, new Checkout(entry.version(), input.method(), entry.expectedTotal(), entry.stayId(), null, null, null, null),
                 actor, now, paymentId));
         }
         return bills;
@@ -160,28 +165,44 @@ public class StayController {
         var now = Instant.now();
         var start = expectedIn == null ? now : expectedIn;
         if (!input.expectedOut().isAfter(now)) throw error("Giờ trả dự kiến phải sau hiện tại");
+        var reservations = input.bookingCode() == null ? List.<Map<String,Object>>of() : jdbc.queryForList("""
+            select rr.id, rr.rate_snapshot::text as snapshot
+            from room_reservations rr join booking_orders b on b.id=rr.booking_id
+            where (b.code::text=lower(?) or left(b.code::text, 8)=lower(?))
+                and rr.room_id=? and rr.status='CONFIRMED' and rr.ends_at>? and rr.starts_at<?
+                and not exists(select 1 from stays used where used.reservation_id=rr.id)
+            """, input.bookingCode(), input.bookingCode(), room.id, Timestamp.from(now), Timestamp.from(input.expectedOut()));
+        if (input.bookingCode() != null && reservations.isEmpty()) {
+            throw error("Mã đặt phòng không có lượt đặt đã xác nhận còn hiệu lực cho phòng này.");
+        }
+        if (reservations.size() > 1) throw error("Mã đặt phòng bị trùng. Hãy nhập mã đầy đủ.");
+        var reservation = reservations.isEmpty() ? Map.<String,Object>of() : reservations.getFirst();
+        var reservationId = (Long) reservation.get("id");
         if (Boolean.TRUE.equals(jdbc.queryForObject("""
             select exists(select 1 from stays s where s.room_id=r.id and s.checked_out is null) or
-            """ + BookingController.HAS_RESERVATION + " from rooms r where r.id=?", Boolean.class,
-            Timestamp.from(availabilityEnd), Timestamp.from(start), room.id))) {
+            """ + BookingController.HAS_RESERVATION.replace("reservation.room_id=r.id",
+                "reservation.room_id=r.id and reservation.id is distinct from ?") + " from rooms r where r.id=?", Boolean.class,
+            reservationId, Timestamp.from(availabilityEnd), Timestamp.from(start), room.id))) {
             throw error("Phòng đang có khách hoặc trùng lịch đặt. Hãy tìm lại phòng.");
         }
-        // Day/night settlement requires the hotel-wide time configuration before it can be priced safely.
-        if (!input.mode().equals("HOUR")) throw error("Chưa cấu hình khung giờ ngày/đêm. Hiện có thể nhận khách thuê giờ.");
         for (var guest : input.guests()) {
             if (!Set.of("VN_ADULT","VN_CHILD","FOREIGN_ADULT","FOREIGN_CHILD").contains(guest.kind())) throw error("Loại khách không hợp lệ");
-            if (guest.birthDate().isAfter(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")))) throw error("Ngày sinh không hợp lệ");
+            if (guest.birthDate().isAfter(LocalDate.now(HOTEL_ZONE))) throw error("Ngày sinh không hợp lệ");
             if (guest.kind().startsWith("FOREIGN") && (blank(guest.document()) || blank(guest.nationality()) || blank(guest.gender()))) throw error("Khách nước ngoài cần passport, quốc tịch, giới tính");
             if (guest.kind().equals("VN_ADULT") && (blank(guest.document()) || blank(guest.gender()) || blank(guest.address()))) throw error("Khách Việt Nam cần CCCD, giới tính, địa chỉ");
             if (guest.kind().equals("VN_CHILD") && blank(guest.address())) throw error("Trẻ em Việt Nam cần nơi ở");
         }
-        var rates = jdbc.queryForList("select row_to_json(r)::text as snapshot from room_rates r where room_type_id=?", room.roomType.id);
-        if (rates.isEmpty()) throw error("Loại phòng chưa có bảng giá");
+        var rateSnapshot = (String) reservation.get("snapshot");
+        if (rateSnapshot == null) {
+            var rates = jdbc.queryForList(BookingController.RATE_SNAPSHOT + "?", String.class, room.roomType.id);
+            if (rates.isEmpty()) throw error("Loại phòng chưa có bảng giá");
+            rateSnapshot = rates.getFirst();
+        }
         try {
             var mapper = tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build();
-            jdbc.update("insert into stays(room_id,expected_out,rental_mode,guests,rate_snapshot,actor,group_id,expected_in) values (?,?,?,cast(? as jsonb),cast(? as jsonb),?,?,?)",
-                room.id, Timestamp.from(input.expectedOut()), input.mode(), mapper.writeValueAsString(input.guests()),
-                rates.getFirst().get("snapshot"), actor.getName(), groupId, expectedIn == null ? null : Timestamp.from(expectedIn));
+            jdbc.update("insert into stays(room_id,checked_in,expected_out,rental_mode,guests,rate_snapshot,actor,group_id,expected_in,reservation_id) values (?,?,?,'HOUR',cast(? as jsonb),cast(? as jsonb),?,?,?,?)",
+                room.id, Timestamp.from(now), Timestamp.from(input.expectedOut()), mapper.writeValueAsString(input.guests()),
+                rateSnapshot, actor.getName(), groupId, expectedIn == null ? null : Timestamp.from(expectedIn), reservationId);
         } catch (tools.jackson.core.JacksonException e) { throw new IllegalStateException(e); }
         room.presence = "OCCUPIED";
         rooms.saveAndFlush(room);
@@ -199,7 +220,6 @@ public class StayController {
         result.put("roomNumber", jdbc.queryForObject("select number from rooms where id=?", String.class, roomId));
         result.put("id", stay.get("id")); result.put("version", stay.get("version"));
         result.put("checkedIn", stay.get("checked_in")); result.put("expectedOut", stay.get("expected_out"));
-        result.put("mode", stay.get("rental_mode"));
         var charges = jdbc.queryForList("""
             select min(id) as id, name, unit, sum(quantity) as quantity, unit_price,
                 sum(round(quantity * unit_price, 0)) as amount
@@ -207,17 +227,73 @@ public class StayController {
             group by catalog_id, name, unit, unit_price order by min(id)
             """, stay.get("id"));
         result.put("charges", charges);
-        var roomFee = roomFee(stay, at);
+        var roomCharge = roomCharge(stay, at);
         var services = charges.stream().map(row -> ((BigDecimal)row.get("amount"))).reduce(BigDecimal.ZERO, BigDecimal::add);
-        result.put("roomFee", roomFee); result.put("total", roomFee.add(services));
+        result.put("mode", roomCharge.mode());
+        result.put("roomFee", roomCharge.total());
+        result.put("roomParts", roomCharge.parts());
+        var total = roomCharge.total().add(services);
+        result.put("total", total);
+        if (stay.get("reservation_id") != null) {
+            var deposit = depositForStay((Long) stay.get("reservation_id"));
+            result.put("depositRemaining", deposit.remaining());
+            result.put("lastDepositRoom", deposit.lastRoom());
+            applyDeposit(result, total, deposit, null);
+        }
         return result;
     }
-    private BigDecimal roomFee(Map<String,Object> stay, Instant at) {
-        long seconds = Math.max(0, Duration.between(((java.sql.Timestamp)stay.get("checked_in")).toInstant(), at).getSeconds());
-        long hours = Math.max(1, (seconds + 1800) / 3600);
-        var prices = jdbc.queryForMap("select (rate_snapshot->>'first_hour')::numeric as first, (rate_snapshot->>'next_hour')::numeric as next from stays where id=?", stay.get("id"));
-        return ((BigDecimal)prices.get("first")).add(((BigDecimal)prices.get("next")).multiply(BigDecimal.valueOf(hours-1)));
+
+    private void applyDeposit(Map<String,Object> bill, BigDecimal total, DepositBalance deposit, BigDecimal selected) {
+        var maximum = deposit.remaining().min(total);
+        if (selected != null && (selected.signum() < 0 || selected.stripTrailingZeros().scale() > 0
+                || selected.compareTo(maximum) > 0 || (deposit.lastRoom() && selected.compareTo(maximum) != 0))) {
+            throw error("Số tiền cọc có thể đối trừ đã thay đổi. Hãy xem lại bảng kê.");
+        }
+        var applied = deposit.lastRoom() ? maximum : Objects.requireNonNullElse(selected, BigDecimal.ZERO);
+        bill.put("depositApplied", applied);
+        bill.put("depositExcess", deposit.lastRoom() ? deposit.remaining().subtract(applied) : BigDecimal.ZERO);
+        bill.put("balanceDue", total.subtract(applied));
     }
+
+    record DepositBalance(BigDecimal remaining, boolean lastRoom) {}
+
+    private DepositBalance depositForStay(long reservationId) {
+        return jdbc.queryForObject("""
+            select b.deposit_paid - coalesce(sum((s.receipt->>'depositApplied')::numeric), 0) as remaining,
+                count(*) filter (where other.id <> current.id and other.status='CONFIRMED'
+                    and s.checked_out is null) = 0 as last_room
+            from room_reservations current join booking_orders b on b.id=current.booking_id
+            join room_reservations other on other.booking_id=b.id
+            left join stays s on s.reservation_id=other.id
+            where current.id=? group by b.id
+            """, (row, index) -> new DepositBalance(row.getBigDecimal("remaining").max(BigDecimal.ZERO),
+                row.getBoolean("last_room")), reservationId);
+    }
+
+    private RentalPricing.Price roomCharge(Map<String,Object> stay, Instant at) {
+        var checkedIn = ((Timestamp)stay.get("checked_in")).toInstant();
+        var rate = jdbc.queryForMap("""
+            select prices.*, coalesce(prices.day_in, config.day_in) as effective_day_in,
+                   coalesce(prices.day_out, config.day_out) as effective_day_out,
+                   coalesce(prices.night_in, config.night_in) as effective_night_in,
+                   coalesce(prices.night_out, config.night_out) as effective_night_out
+            from stays cross join lateral jsonb_to_record(rate_snapshot) as prices(
+                first_hour numeric, next_hour numeric, day_price numeric, night_price numeric,
+                early_first numeric, early_next numeric, late_first numeric, late_next numeric,
+                day_in time, day_out time, night_in time, night_out time)
+            left join booking_settings config on config.id=1 and not jsonb_exists(rate_snapshot, 'day_in')
+            where stays.id=?
+            """, stay.get("id"));
+        return RentalPricing.price(rate, checkedIn, at,
+            time(rate, "effective_day_in"), time(rate, "effective_day_out"),
+            time(rate, "effective_night_in"), time(rate, "effective_night_out"));
+    }
+
+    private LocalTime time(Map<String,Object> rate, String field) {
+        var time = (java.sql.Time) rate.get(field);
+        return time == null ? null : time.toLocalTime();
+    }
+
     @PostMapping(ROOM_STAY + "/charges")
     @Transactional
     public void charge(@PathVariable Long roomId, @Valid @RequestBody Charge input, java.security.Principal actor) {
@@ -287,10 +363,37 @@ public class StayController {
         if (input.stayId() != null && !input.stayId().equals(stay.get("id"))) {
             throw error("Lượt lưu trú phòng " + room.number + " đã thay đổi. Hãy tải lại bảng kê.");
         }
+        var reservationId = (Long) stay.get("reservation_id");
+        if (reservationId != null) {
+            jdbc.queryForObject("""
+                select b.id from booking_orders b join room_reservations rr on rr.booking_id=b.id
+                where rr.id=? for update of b
+                """, Long.class, reservationId);
+        }
         var bill = details(room.id, stay, at);
         if (((Number)stay.get("version")).longValue() != input.version() || ((BigDecimal)bill.get("total")).compareTo(input.expectedTotal()) != 0) throw error("Bill phòng " + room.number + " đã thay đổi. Hãy xem lại trước khi thanh toán.");
-        jdbc.update("update stays set checked_out=?,total=?,payment_method=?,checkout_actor=?,version=version+1,group_payment_id=? where id=?",
-            java.sql.Timestamp.from(at), bill.get("total"), input.method(), actor.getName(), paymentId, stay.get("id"));
+        var total = (BigDecimal) bill.get("total");
+        if (reservationId != null) {
+            var deposit = new DepositBalance((BigDecimal) bill.get("depositRemaining"), (Boolean) bill.get("lastDepositRoom"));
+            applyDeposit(bill, total, deposit, input.depositToApply());
+            var balance = (BigDecimal) bill.get("balanceDue");
+            var excess = (BigDecimal) bill.get("depositExcess");
+            if (input.expectedBalance() == null || balance.compareTo(input.expectedBalance()) != 0
+                    || input.expectedDepositExcess() == null || excess.compareTo(input.expectedDepositExcess()) != 0) {
+                throw error("Phần đối trừ cọc đã thay đổi. Hãy xem lại bảng kê.");
+            }
+            if (excess.signum() > 0 && input.depositDecision() == null) {
+                throw error("Chọn hoàn hoặc giữ phần cọc dư trước khi checkout.");
+            }
+            boolean refund = "REFUND".equals(input.depositDecision());
+            var retained = refund ? BigDecimal.ZERO : excess;
+            bill.put("depositRefund", refund ? excess : BigDecimal.ZERO);
+            bill.put("depositRetained", retained);
+            bill.put("revenue", total.add(retained));
+        }
+        jdbc.update("update stays set checked_out=?,total=?,rental_mode=?,payment_method=?,checkout_actor=?,version=version+1,group_payment_id=? where id=?",
+            java.sql.Timestamp.from(at), total, bill.get("mode"), input.method(), actor.getName(), paymentId, stay.get("id"));
+        bill.put("roomType", room.roomType.name);
         bill.put("paid", true);
         bill.put("paymentMethod", input.method());
         bill.put("checkoutActor", actor.getName());

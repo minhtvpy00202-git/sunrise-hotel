@@ -1,17 +1,26 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import Modal from './Modal'
+import MoneyInput from './MoneyInput'
 import SalePicker from './SalePicker'
 import StayBill from './StayBill'
 import type { Bill } from './StayBill'
 import StayGuestFields from './StayGuestFields'
-import { canSaveCharges, postCharges, postStay, readGuest, readStayResponse } from './stayApi'
+import { canSaveCharges, money, postCharges, postStay, readGuest, readStayResponse } from './stayApi'
 import type { ChargeDraft } from './stayApi'
 export default function StayForm({ roomId, version, action, onClose, onSaved }: { roomId: number; version: number; action: string; onClose: () => void; onSaved: () => void }) {
   const [draft, setDraft] = useState<ChargeDraft>({})
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [bill, setBill] = useState<Bill | null>(null)
+  const [depositInput, setDepositInput] = useState('0')
+  const canAllocateDeposit = action === 'checkout' && !bill?.paid
+    && bill?.lastDepositRoom === false && (bill.depositRemaining ?? 0) > 0
+  const depositLimit = Math.min(bill?.total ?? 0, bill?.depositRemaining ?? 0)
+  const depositToApply = canAllocateDeposit ? Number(depositInput) : undefined
+  const paymentBill = bill && depositToApply !== undefined
+    ? { ...bill, depositApplied: depositToApply, balanceDue: bill.total - depositToApply }
+    : bill
   const [paid, setPaid] = useState(false)
   const [combinedBill, setCombinedBill] = useState<Bill[]>([])
   const load = useCallback(async () => {
@@ -49,7 +58,7 @@ export default function StayForm({ roomId, version, action, onClose, onSaved }: 
     try {
       const path = `/rooms/${roomId}/stay`
       if (action === 'checkin') {
-        await postStay(path, { version, mode: 'HOUR', expectedOut: new Date(String(data.expectedOut)).toISOString(), guests: [readGuest(formData)] })
+        await postStay(path, { version, expectedOut: new Date(String(data.expectedOut)).toISOString(), bookingCode: String(data.bookingCode || "").trim() || undefined, guests: [readGuest(formData)] })
         onSaved()
         onClose()
       } else if (addingCharge) {
@@ -60,25 +69,35 @@ export default function StayForm({ roomId, version, action, onClose, onSaved }: 
         setMessage('Đã thêm khoản dịch vụ.')
         onSaved()
       } else {
-        const response = await postStay(path + '/checkout', { stayId: bill?.id, version: bill?.version, expectedTotal: bill?.total, method: data.method })
+        const response = await postStay(path + '/checkout', { stayId: bill?.id, version: bill?.version, expectedTotal: bill?.total, expectedBalance: paymentBill?.balanceDue, depositToApply,
+          expectedDepositExcess: bill?.depositExcess, depositDecision: data.depositDecision || undefined, method: data.method ?? 'CASH' })
         setBill(await response.json())
         setPaid(true)
         onSaved()
       }
     } catch (error) { setMessage((error as Error).message); if (action === 'checkout') await load().catch(() => {}) } finally { setBusy(false) }
   }
-  return <Modal title={action === 'checkin' ? 'Check in khách vãng lai' : action === 'services' ? 'Hàng hóa và dịch vụ' : 'Thanh toán và check out'} busy={busy} wide={action !== 'checkin'} onClose={onClose}>
+  return <Modal title={action === 'checkin' ? 'Check in' : action === 'services' ? 'Hàng hóa và dịch vụ' : 'Thanh toán và check out'} busy={busy} wide={action !== 'checkin'} onClose={onClose}>
     {message && <p role="alert">{message}</p>}
     <div className={(action === 'services' || action === 'checkout') && !paid ? 'service-billing-layout' : undefined}>
     <div className="bill-side">
-    {bill && <StayBill bills={combinedBill.length ? combinedBill : [bill]} />}
+    {bill && <StayBill bills={combinedBill.length ? combinedBill : [paymentBill ?? bill]} />}
     {bill && <div className="bill-toolbar"><button type="button" disabled={busy} onClick={() => window.print()}>In / Lưu PDF</button>{!bill.paid && <button type="button" disabled={busy} onClick={refreshBill}>Cập nhật bảng kê</button>}</div>}
-    {action === 'checkout' && !paid && <form onSubmit={submit} className="checkout-payment-form"><label>Phương thức đã thu tiền<select name="method"><option value="CASH">Tiền mặt</option><option value="TRANSFER">Chuyển khoản</option></select></label><button className="primary" disabled={busy || !bill}>{busy ? 'Đang xử lý…' : 'Xác nhận đã thu đủ tiền và checkout'}</button></form>}
+    {action === 'checkout' && !paid && <form onSubmit={submit} className="checkout-payment-form">
+      {canAllocateDeposit && <label>Cọc đối trừ cho phòng này
+        <MoneyInput name="depositToApply" rawValue={depositInput} onValueChange={setDepositInput} min={0} max={depositLimit} />
+        <small>Cọc còn lại của phiếu {money(bill?.depositRemaining ?? 0)} đồng</small>
+      </label>}
+      {!!bill?.depositExcess && <label>Xử lý cọc dư<select name="depositDecision" required defaultValue="" key={bill.depositExcess}>
+        <option value="">Chọn cách xử lý</option><option value="REFUND">Hoàn phần cọc dư</option><option value="KEEP">Giữ phần cọc dư</option>
+      </select></label>}
+      {paymentBill?.balanceDue !== 0 && <label>Phương thức đã thu tiền<select name="method"><option value="CASH">Tiền mặt</option><option value="TRANSFER">Chuyển khoản</option></select></label>}
+      <button className="primary" disabled={busy || !bill || (canAllocateDeposit && (depositInput === '' || Number(depositInput) > depositLimit))}>{busy ? 'Đang xử lý…' : paymentBill?.balanceDue === 0 ? 'Xác nhận checkout' : 'Xác nhận đã thu đủ tiền và checkout'}</button></form>}
     </div>
     {!paid && action !== 'receipt' &&
     <form onSubmit={submit}>
       {action === 'checkout' && <input type="hidden" name="intent" value="charge" />}
-      {action === 'checkin' ? <><p>Nhận phòng ngay, phương thức thuê giờ. Giá được lưu tại thời điểm check-in.</p><label>Giờ trả dự kiến<input name="expectedOut" type="datetime-local" required /></label><StayGuestFields /></> : (action === 'services' || action === 'checkout') ? <fieldset className="sale-picker-fields" disabled={busy}>
+      {action === 'checkin' ? <><p>Hình thức thuê và tiền phòng được tính theo thời gian ở thực tế.</p><label>Mã đặt phòng (nếu có)<input name="bookingCode" /></label><label>Giờ trả dự kiến<input name="expectedOut" type="datetime-local" required /></label><StayGuestFields /></> : (action === 'services' || action === 'checkout') ? <fieldset className="sale-picker-fields" disabled={busy}>
         <SalePicker draft={draft} onChange={setDraft} catalogVersion={bill?.version} />
       </fieldset> : <label>Phương thức đã thu tiền<select name="method"><option value="CASH">Tiền mặt</option><option value="TRANSFER">Chuyển khoản</option></select></label>}
       <button className="primary" disabled={busy || (action !== 'checkin' && !bill) || ((action === 'services' || action === 'checkout') && !canSaveCharges(draft))}>{busy ? 'Đang xử lý…' : action === 'services' || action === 'checkout' ? 'Thêm vào bill' : 'Lưu'}</button>

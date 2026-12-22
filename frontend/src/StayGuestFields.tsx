@@ -10,6 +10,7 @@ export default function StayGuestFields({ prefix = '' }: { prefix?: string }) {
       <option value="FOREIGN_CHILD">Trẻ em nước ngoài</option>
     </select></label>
     <label>Họ tên<input name={prefix + 'name'} required maxLength={200} /></label>
+    <label>Điện thoại (không bắt buộc)<input type="tel" name={prefix + 'phone'} maxLength={40} /></label>
     <label>Ngày sinh<input name={prefix + 'birthDate'} type="date" required /></label>
     {kind !== 'VN_CHILD' && <>
       <label>Giới tính<select name={prefix + 'gender'} defaultValue="" required>

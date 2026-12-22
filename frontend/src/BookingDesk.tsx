@@ -9,19 +9,16 @@ import type { BookingReceipt, Interval, Quote, RoomOption } from './bookingApi'
 import { money } from './stayApi'
 
 type ChosenRoom = { room: RoomOption; interval: Interval }
-const empty: Interval = { startsAt: '', endsAt: '', mode: 'HOUR' }
+const empty: Interval = { startsAt: '', endsAt: '' }
 
-function Dates({ value, setValue, modes }: {
-  value: Interval; setValue: (value: Interval) => void; modes: string[]
+function Dates({ value, setValue }: {
+  value: Interval; setValue: (value: Interval) => void
 }) {
   return <div className="booking-fields booking-dates">
     <label>Ngày giờ đến<input type="datetime-local" required value={value.startsAt}
       onChange={event => setValue({ ...value, startsAt: event.target.value })} /></label>
     <label>Ngày giờ đi<input type="datetime-local" required min={value.startsAt} value={value.endsAt}
       onChange={event => setValue({ ...value, endsAt: event.target.value })} /></label>
-    <label>Gói thuê<select value={value.mode} onChange={event => setValue({ ...value, mode: event.target.value })}>
-      {modes.map(mode => <option value={mode} key={mode}>{modeLabel[mode]}</option>)}
-    </select></label>
   </div>
 }
 
@@ -52,12 +49,12 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
   const [quote, setQuote] = useState<Quote | null>(null)
   const [receipt, setReceipt] = useState<BookingReceipt | null>(null)
   const [payDeposit, setPayDeposit] = useState(false)
-  const [config, setConfig] = useState<{ configured: boolean; modes: string[] } | null>(null)
+  const [config, setConfig] = useState<{ configured: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   useEffect(() => {
-    bookingRequest<{ configured: boolean; modes: string[] }>('/public/bookings/settings')
+    bookingRequest<{ configured: boolean }>('/public/bookings/settings')
       .then(setConfig).catch(error => setMessage(error.message))
   }, [])
 
@@ -151,7 +148,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
         <form className="booking-panel booking-search" onSubmit={search}>
           <fieldset disabled={busy}>
             <legend>Thời gian lưu trú (giờ Việt Nam)</legend>
-            <Dates modes={config.modes} value={interval} setValue={changeSearch} />
+            <Dates value={interval} setValue={changeSearch} />
             <div className="booking-fields booking-party">
               <label>Số khách<MoneyInput name="guests" rawValue={partyInput} min={1} max={1000} onValueChange={value => {
                 setPartyInput(value); changeSearch(interval); if (!online) resetQuote()
@@ -200,7 +197,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
                       Bỏ phòng
                     </button>
                   </div>
-                  {!online && <Dates modes={config.modes} value={choice.interval} setValue={next => {
+                  {!online && <Dates value={choice.interval} setValue={next => {
                     setChoices(choices.map((entry, at) => at === index ? { ...entry, interval: next } : entry))
                     resetQuote()
                   }} />}

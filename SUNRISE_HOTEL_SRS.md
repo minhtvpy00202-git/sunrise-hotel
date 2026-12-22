@@ -781,3 +781,11 @@ Mục này được ưu tiên khi khác với quy tắc chọn/chuyển gói ở
 - Mỗi chi tiết phiếu chặn lịch theo khoảng nửa mở. Giữ chỗ hết hạn tự ngừng chặn lịch. Việc lập phiếu và check-in vãng lai dùng cùng khóa phòng để tránh ghi đè lịch khi thao tác đồng thời. Phòng đang lưu trú quá giờ dự kiến tiếp tục bị chặn.
 - **Quy ước triển khai cần nghiệm thu:** Phiếu không chọn cọc trong chế độ cọc tùy chọn xác nhận và chặn lịch ngay khi lưu. Phiếu chọn hoặc bắt buộc cọc giữ tối đa 5 phút. Trong bản hiện tại lễ tân chỉ xác nhận khoản thực nhận đủ cọc qua màn hình phiếu. Giá các dòng được giữ trong thời gian hiệu lực của phiếu. Gói ngày tạm tính số đơn vị theo số lần sang ngày, tối thiểu một ngày. Nhận sớm/trả muộn đối chiếu giờ chuẩn do chủ cấu hình.
 - **Phần tiếp theo theo SRS:** payOS, chuyển thiếu/dư và hoàn cọc, giá đặc biệt theo ngày, ưu đãi, check-in từ phiếu đặt và đối trừ cọc khi checkout.
+
+## 32. Tự xác định hình thức thuê và đối trừ cọc khi checkout
+
+- Khách tự đặt phòng và lễ tân đặt phòng nhập thời gian đến/đi dự kiến. Hệ thống tự báo giá theo từng phòng và lưu báo giá trên phiếu.
+- Khi checkout, tính lại hình thức thuê và số tiền theo giờ nhận phòng thực tế và giờ chốt trả phòng. Giờ trên phiếu đặt và giờ trả dự kiến chỉ dùng để giữ lịch. Dùng bảng giá đã lưu tại giao dịch để tính các khoản theo hình thức thuê thực tế.
+- Ưu tiên giá đêm khi lượt ở nằm trọn trong khung đêm. Với lượt nhận và trả cùng ngày ngoài khung đêm, đến đúng 5 giờ tính theo bảng giá giờ, trên 5 giờ và dưới 8 giờ thu một khoản bằng giá một đêm nhưng ghi hình thức thuê giờ, từ đúng 8 giờ thu giá một ngày. So các ngưỡng với thời lượng thực trước khi làm tròn. Lượt sang ngày khác ngoài khung đêm áp dụng quy tắc giá ngày và phụ thu ở mục 26.1.
+- Lễ tân nhập mã phiếu đã xác nhận khi check-in để đối trừ khoản cọc thực nhận. Cọc nhỏ hơn bill thì thu phần còn lại. Cọc bằng bill thì không thu thêm. Nếu còn dư cọc, lễ tân chọn hoàn phần dư hoặc giữ phần dư. Phần giữ lại được cộng vào doanh thu, phần hoàn được ghi trên bill để đối chiếu khoản hoàn thủ công.
+- Với phiếu nhiều phòng, lễ tân chọn số tiền cọc muốn đối trừ trên từng bill khi checkout, có thể để 0 và dành cọc cho phòng trả sau. Số đối trừ tối đa bằng số cọc còn lại hoặc tổng bill phòng, tùy khoản nào thấp hơn. Bill phòng cuối đối trừ phần cọc còn lại đến mức tổng bill rồi xử lý phần dư.

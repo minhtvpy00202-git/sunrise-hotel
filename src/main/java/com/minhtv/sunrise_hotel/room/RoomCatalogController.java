@@ -65,6 +65,71 @@ public class RoomCatalogController {
         return floors.saveAndFlush(floor);
     }
 
+    @DeleteMapping("/floors/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteFloor(@PathVariable Long id, @RequestParam Long version) {
+        jdbc.queryForList("select id from floors where id=? for update", Long.class, id);
+        var floor = floors.findById(id).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tầng."));
+        checkVersion(floor.version, version);
+        if (exists("select exists(select 1 from rooms where floor_id=?)", id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Tầng " + floor.name + " đang có phòng. Hãy chuyển hoặc xóa hết phòng trên tầng này trước khi xóa tầng.");
+        }
+        floors.delete(floor);
+    }
+
+    @DeleteMapping("/room-types/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteType(@PathVariable Long id, @RequestParam Long version) {
+        jdbc.queryForList("select id from room_types where id=? for update", Long.class, id);
+        var type = types.findById(id).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy loại phòng."));
+        checkVersion(type.version, version);
+        if (exists("select exists(select 1 from rooms where room_type_id=?)", id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Loại phòng " + type.name + " đang được gán cho phòng. Hãy đổi loại hoặc xóa các phòng đang dùng loại này trước.");
+        }
+        jdbc.update("delete from room_rates where room_type_id=?", id);
+        types.delete(type);
+    }
+
+    @DeleteMapping("/rooms/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void deleteRoom(@PathVariable Long id, @RequestParam Long version, Principal actor) {
+        jdbc.queryForList("select id from rooms where id=? for update", Long.class, id);
+        var room = rooms.findById(id).orElseThrow(() ->
+            new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phòng."));
+        checkVersion(room.version, version);
+        if (!room.presence.equals("VACANT") || exists("""
+                select exists(select 1 from stays where room_id=? and checked_out is null)
+                """, id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Phòng " + room.number + " đang có khách. Hãy checkout trước khi ngừng sử dụng phòng.");
+        }
+        if (exists("select exists(select 1 from room_reservations where room_id=?)", id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Phòng " + room.number + " có lịch đặt hoặc lịch sử đặt phòng. Hãy giữ phòng để tra cứu các phiếu đã lập.");
+        }
+        if (exists("select exists(select 1 from stays where room_id=?)", id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Phòng " + room.number + " có lịch sử lưu trú hoặc bill đã chốt. Bạn có thể ngừng sử dụng phòng để giữ lịch sử.");
+        }
+        recordHistory(room, actor, "DELETE");
+        jdbc.update("""
+            update room_catalog_history set snapshot=snapshot || jsonb_build_object('roomId', room_id)
+            where room_id=?
+            """, id);
+        rooms.delete(room);
+    }
+
+    private boolean exists(String sql, long id) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(sql, Boolean.class, id));
+    }
+
     @GetMapping("/rooms")
     @Transactional(readOnly = true)
     public Page<HotelRoom> rooms(Pageable pageable) { return rooms.findAll(pageable); }
@@ -186,15 +251,19 @@ public class RoomCatalogController {
     }
 
     private void recordHistory(HotelRoom room, Principal actor) {
+        recordHistory(room, actor, "SAVE");
+    }
+
+    private void recordHistory(HotelRoom room, Principal actor, String action) {
         jdbc.update("""
             insert into room_catalog_history(room_id, actor, snapshot)
             values (?, ?, jsonb_build_object('number', cast(? as text), 'floorId', cast(? as bigint),
                 'roomTypeId', cast(? as bigint), 'cleanliness', cast(? as text),
                 'operationalStatus', cast(? as text), 'active', cast(? as boolean),
                 'code', cast(? as text), 'version', cast(? as bigint),
-                'floorName', cast(? as text), 'roomTypeName', cast(? as text)))
+                'floorName', cast(? as text), 'roomTypeName', cast(? as text), 'action', cast(? as text)))
             """, room.id, actor.getName(), room.number, room.floor.id, room.roomType.id,
             room.cleanliness, room.operationalStatus, room.active, room.code, room.version,
-            room.floor.name, room.roomType.name);
+            room.floor.name, room.roomType.name, action);
     }
 }
