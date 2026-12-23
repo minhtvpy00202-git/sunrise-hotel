@@ -4,8 +4,9 @@ import BookingOrders from './BookingOrders'
 import BookingReceiptView from './BookingReceipt'
 import PublicRoomDetails, { roomPhotoUrl } from './PublicRoomDetails'
 import BookingPublication from './BookingPublication'
+import Modal from './Modal'
 import MoneyInput from './MoneyInput'
-import { bookingRequest, depositLabel, modeLabel, toHotelInput, toInstant } from './bookingApi'
+import { bookingRequest, depositLabel, hotelDate, modeLabel, toHotelInput, toInstant } from './bookingApi'
 import type { BookingReceipt, Interval, Quote, RoomOption } from './bookingApi'
 import { money } from './stayApi'
 
@@ -16,26 +17,61 @@ function bookedInterval(room: BookingReceipt['rooms'][number]): Interval {
 }
 const empty: Interval = { startsAt: '', endsAt: '' }
 
-function Dates({ value, setValue }: {
-  value: Interval; setValue: (value: Interval) => void
+function earliestBookingTime() {
+  return toHotelInput(new Date().toISOString())
+}
+
+function Dates({ value, setValue, minimum }: {
+  value: Interval; setValue: (value: Interval) => void; minimum: string
 }) {
+  const [rejected, setRejected] = useState<keyof Interval>()
+  const firstDeparture = Math.max(Date.parse(toInstant(minimum)), value.startsAt
+    ? Date.parse(toInstant(value.startsAt)) : -Infinity) + 60_000
+  const departureMinimum = toHotelInput(new Date(firstDeparture).toISOString())
+
+  function rejectPast(key: keyof Interval, input: string) {
+    if (input && input < earliestBookingTime()) {
+      setValue({ ...value, [key]: '' })
+      setRejected(key)
+    }
+  }
+
   return <div className="booking-fields booking-dates">
-    <label>Ngày giờ đến<input type="datetime-local" required value={value.startsAt}
-      onChange={event => setValue({ ...value, startsAt: event.target.value })} /></label>
-    <label>Ngày giờ đi<input type="datetime-local" required min={value.startsAt} value={value.endsAt}
-      onChange={event => setValue({ ...value, endsAt: event.target.value })} /></label>
+    <label>Ngày giờ đến<input type="datetime-local" required min={minimum} value={value.startsAt}
+      onChange={event => { setRejected(undefined); setValue({ ...value, startsAt: event.target.value }) }}
+      onBlur={event => rejectPast('startsAt', event.currentTarget.value)} />
+      {rejected === 'startsAt' && <small role="alert">Chọn ngày giờ đến từ hiện tại.</small>}
+    </label>
+    <label>Ngày giờ đi<input type="datetime-local" required min={departureMinimum} value={value.endsAt}
+      onChange={event => { setRejected(undefined); setValue({ ...value, endsAt: event.target.value }) }}
+      onBlur={event => rejectPast('endsAt', event.currentTarget.value)} />
+      {rejected === 'endsAt' && <small role="alert">Chọn ngày giờ đi sau hiện tại.</small>}
+    </label>
   </div>
 }
 
 function apiInterval(interval: Interval): Interval {
-  return { ...interval, startsAt: toInstant(interval.startsAt), endsAt: toInstant(interval.endsAt) }
+  if (!interval.startsAt || !interval.endsAt || interval.startsAt < earliestBookingTime()
+    || interval.endsAt <= interval.startsAt) {
+    throw new Error('Chọn ngày giờ đến từ hiện tại và ngày giờ đi sau giờ đến.')
+  }
+  return { startsAt: toInstant(interval.startsAt), endsAt: toInstant(interval.endsAt) }
 }
 
 function PriceDetails({ room }: { room: RoomOption }) {
+  const daily = new Map<number, number>()
+  const extras = room.price.parts.filter(part => {
+    if (part.label !== 'Tiền ngày') return true
+    daily.set(part.unitPrice, (daily.get(part.unitPrice) ?? 0) + part.quantity)
+    return false
+  })
   return <div className="booking-room-price">
     <strong>{money(room.price.total)} đồng</strong>
     <span>{modeLabel[room.price.mode]}</span>
-    {room.price.parts.map((part, index) => <span key={index}>{part.label} · {part.date.split('-').reverse().join('/')} · {part.quantity} × {money(part.unitPrice)} đồng</span>)}
+    {[...daily].map(([price, quantity]) => <span key={price}>
+      {quantity} ngày × {money(price)} đồng = {money(quantity * price)} đồng
+    </span>)}
+    {extras.map((part, index) => <span key={index}>{part.label} · {part.date.split('-').reverse().join('/')} · {part.quantity} × {money(part.unitPrice)} đồng</span>)}
   </div>
 }
 
@@ -85,11 +121,17 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
   const [optionPage, setOptionPage] = useState(0)
   const [hasMoreOptions, setHasMoreOptions] = useState(false)
   const [options, setOptions] = useState<RoomOption[] | null>(null)
+  const [showCart, setShowCart] = useState(false)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [receipt, setReceipt] = useState<BookingReceipt | null>(null)
   const [payDeposit, setPayDeposit] = useState(false)
   const [config, setConfig] = useState<{ configured: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [minimum, setMinimum] = useState(earliestBookingTime)
+  useEffect(() => {
+    const timer = window.setInterval(() => setMinimum(earliestBookingTime()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
   const [message, setMessage] = useState('')
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   useEffect(() => {
@@ -140,6 +182,8 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
   function selectRoom(room: RoomOption) {
     if (!searchedInterval || choices.length >= 100 || (onlineCreate && choices.length >= count)) return
     setChoices([...choices, { room, interval: searchedInterval }])
+    setShowCart(true)
+    setMessage('')
     resetQuote()
   }
 
@@ -147,7 +191,7 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
     return { guests, rooms: choices.map(choice => ({ roomId: choice.room.id, interval: apiInterval(choice.interval) })) }
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>, confirming: boolean) {
     event.preventDefault()
     if (busy || !choices.length || guests < 1 || guests > 1000 || (onlineCreate && choices.length !== count)) return
     setBusy(true)
@@ -155,7 +199,7 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
     try {
       if (editing) {
         const draft = { revision: editing.revision, selection: selection() }
-        if ((event.nativeEvent as SubmitEvent).submitter?.id === 'confirm-booking' && quote) {
+        if (confirming && quote) {
           const result = await bookingRequest<BookingReceipt>(path, 'PUT', {
             draft, expectedTotal: quote.total, expectedRoomTotals: quote.rooms.map(room => room.price.total),
           })
@@ -165,7 +209,7 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
         }
         return
       }
-      if ((event.nativeEvent as SubmitEvent).submitter?.id !== 'confirm-booking' || !quote) {
+      if (!confirming || !quote) {
         setQuote(await bookingRequest<Quote>(path + '/quote', 'POST', selection()))
         return
       }
@@ -174,6 +218,8 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
         requestId, selection: selection(), guestName: data.get('guestName'), phone: data.get('phone'),
         requestDeposit: payDeposit, expectedTotal: quote.total, expectedDeposit: quote.deposit,
       }))
+      setShowCart(false)
+      setQuote(null)
     } catch (error) {
       if (editing) setQuote(null)
       setMessage((error as Error).message)
@@ -192,7 +238,7 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
       {editing && <BookingReceiptView receipt={editing} online={online} footer={
         <button type="button" disabled={busy} onClick={onCancel}>Quay lại phiếu đặt phòng</button>
       } />}
-      {message && <p role="alert">{message}</p>}
+      {message && !showCart && <p role="alert">{message}</p>}
       {receipt ? <BookingReceiptView receipt={receipt} online={online} footer={<div className="booking-ticket-actions">
         <button type="button" onClick={() => {
           setReceipt(null); setChoices([]); setOptions(null); setSearchedInterval(null); setPayDeposit(false); resetQuote()
@@ -202,7 +248,7 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
         <form className="booking-panel booking-search" onSubmit={search}>
           <fieldset disabled={busy}>
             <legend>Thời gian lưu trú (giờ Việt Nam)</legend>
-            <Dates value={interval} setValue={changeSearch} />
+            <Dates minimum={minimum} value={interval} setValue={changeSearch} />
             <div className="booking-fields booking-party">
               <label>Số khách<MoneyInput name="guests" rawValue={partyInput} min={1} max={1000} onValueChange={value => {
                 setPartyInput(value); changeSearch(interval); if (!onlineCreate) resetQuote()
@@ -210,7 +256,7 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
               {onlineCreate && <label>Số phòng<MoneyInput name="count" rawValue={countInput} min={1} max={100} onValueChange={value => {
                 setCountInput(value); changeSearch(interval)
               }} /></label>}
-              {editing && choices.length > 0 && <button type="button" disabled={!interval.startsAt || !interval.endsAt}
+              {editing && choices.length > 0 && <button type="button" disabled={!interval.startsAt || !interval.endsAt || interval.startsAt < minimum || interval.endsAt <= interval.startsAt}
                 onClick={() => { setChoices(choices.map(choice => ({ ...choice, interval }))); resetQuote() }}>
                 Áp dụng thời gian cho các phòng đã chọn
               </button>}
@@ -246,11 +292,16 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
               <button disabled={busy || !hasMoreOptions} onClick={() => loadOptions(optionPage + 1)}>Trang sau</button>
             </div>}
           </div>}
-          {!!choices.length && <form className="booking-panel booking-cart" onSubmit={submit}>
+        </div>
+        {!!choices.length && <button type="button" onClick={() => { setShowCart(true); setMessage('') }}>
+          Xem {choices.length} phòng đã chọn
+        </button>}
+      {showCart && !quote && <Modal title="Phòng đã chọn" wide busy={busy} onClose={() => setShowCart(false)}>
+        {message && <p role="alert">{message}</p>}
+        <form onSubmit={event => submit(event, false)}>
             <fieldset disabled={busy}>
               <legend>Phòng đã chọn ({choices.length}{onlineCreate ? `/${count}` : ''})</legend>
               {choices.map((choice, index) => {
-                const currentPrice = quote?.rooms.find(room => room.id === choice.room.id)
                 return <article className="booking-choice" key={choice.room.id}>
                   <div className="booking-choice-heading">
                     <strong>{`Phòng ${choice.room.number} · ${choice.room.type}`}</strong>
@@ -258,14 +309,31 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
                       Bỏ phòng
                     </button>
                   </div>
-                  {!onlineCreate && <Dates value={choice.interval} setValue={next => {
+                  {!onlineCreate && <Dates minimum={minimum} value={choice.interval} setValue={next => {
                     setChoices(choices.map((entry, at) => at === index ? { ...entry, interval: next } : entry))
                     resetQuote()
                   }} />}
-                  {currentPrice && <PriceDetails room={currentPrice} />}
                 </article>
               })}
-              {!quote && <button type="submit" disabled={onlineCreate && choices.length !== count}>Kiểm tra lịch và tính giá</button>}
+              <div className="booking-actions">
+                <button type="button" disabled={busy} onClick={() => setShowCart(false)}>Chọn thêm phòng</button>
+                <button className="primary" type="submit" disabled={busy || !choices.length || (onlineCreate && choices.length !== count)}>
+                  {busy ? 'Đang kiểm tra…' : 'Kiểm tra lịch và tính giá'}
+                </button>
+              </div>
+            </fieldset>
+        </form>
+      </Modal>}
+      {showCart && quote && <Modal title="Báo giá đặt phòng" wide busy={busy} onClose={() => { setQuote(null); setMessage('') }}>
+        {message && <p role="alert">{message}</p>}
+        <form onSubmit={event => submit(event, true)}>
+          <fieldset disabled={busy}>
+            <legend>Chi tiết báo giá</legend>
+            {quote.rooms.map((room, index) => <article className="booking-choice" key={room.id}>
+              <strong>Phòng {room.number} · {room.type}</strong>
+              <p>{hotelDate(toInstant(choices[index].interval.startsAt))} → {hotelDate(toInstant(choices[index].interval.endsAt))}</p>
+              <PriceDetails room={room} />
+            </article>)}
               {quote && <div className="booking-quote">
                 <p><strong>Tổng tiền phòng {money(quote.total)} đồng</strong></p>
                 {editing ? <>
@@ -273,7 +341,10 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
                   {editing.deposit_paid > quote.total
                     ? <p>Cọc dư dự kiến {money(editing.deposit_paid - quote.total)} đồng, hoàn theo bill thực tế khi trả phòng.</p>
                     : <p>Còn phải trả dự kiến {money(quote.total - editing.deposit_paid)} đồng.</p>}
-                  <button id="confirm-booking" className="primary" type="submit">Xác nhận thay đổi</button>
+                  <div className="booking-actions">
+                    <button type="button" onClick={() => setQuote(null)}>Quay lại phòng đã chọn</button>
+                    <button className="primary" type="submit">Xác nhận thay đổi</button>
+                  </div>
                 </> : <>
                 <p>{quote.depositRequired ? 'Cọc bắt buộc' : 'Cọc tùy chọn'} {money(quote.deposit)} đồng · {depositLabel[quote.depositMethod]}</p>
                 {!quote.depositRequired && quote.deposit > 0 && <label className="checkbox-label">
@@ -284,14 +355,14 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
                   <label>Số điện thoại<input name="phone" type="tel" required maxLength={40} /></label>
                 </div>
                 <div className="booking-actions">
-                  <button type="submit" formNoValidate>Cập nhật báo giá</button>
-                  <button id="confirm-booking" className="primary" type="submit">Xác nhận đặt phòng</button>
+                  <button type="button" onClick={() => setQuote(null)}>Quay lại phòng đã chọn</button>
+                  <button className="primary" type="submit">Xác nhận đặt phòng</button>
                 </div>
                 </>}
               </div>}
             </fieldset>
-          </form>}
-        </div>
+          </form>
+      </Modal>}
       </> : <p>{online ? 'Khách sạn chưa mở đặt phòng trực tuyến.' : 'Chủ khách sạn cần lưu cấu hình đặt phòng trước.'}</p>)}
   </>
 }

@@ -17,24 +17,31 @@ public class SaleCatalogController {
         @NotNull @Pattern(regexp="PRODUCT|SERVICE") String kind,
         @NotNull @DecimalMin("0") @Digits(integer=15,fraction=0) BigDecimal price,
         boolean forSale, @DecimalMin("0") @Digits(integer=9,fraction=3) BigDecimal stock) {}
-    @GetMapping("/reception/catalog")
+    @GetMapping({"/reception/catalog", "/reception/rooms/{roomId}/catalog"})
     public RoomCatalogController.CatalogPage<Map<String,Object>> sale(
+            @PathVariable(required=false) Long roomId,
             @RequestParam(defaultValue="") String query, @RequestParam(defaultValue="") String kind,
             @RequestParam(defaultValue="0") int page,
             @RequestParam(defaultValue="30") @Min(1) @Max(200) int size) {
         var rows = jdbc.queryForList("""
-            select id,name,unit,kind,price,stock from sale_catalog where for_sale
-                and kind=coalesce(nullif(?,''),kind)
-                and strpos(translate(regexp_replace(normalize(lower(name), NFD), '[̀-ͯ]', '', 'g'), 'đ', 'd'),?)>0
-            order by name,id limit ? offset ?
-            """, kind, query, size + 1, Math.max(0L, (long) page * size));
+            select i.id,i.name,coalesce(u.name,i.unit) as unit,i.kind,i.price,
+                case when cast(? as bigint) is null then i.stock else coalesce(position.stock,0) end as stock
+            from sale_catalog i left join warehouse_references u on u.id=i.unit_id
+            left join (
+                select item_id,sum(remaining) as stock from warehouse_room_lots where room_id=? and remaining>0 group by item_id
+            ) position on position.item_id=i.id
+            where i.for_sale and not i.archived
+                and i.kind=coalesce(nullif(?,''),i.kind)
+                and strpos(translate(regexp_replace(normalize(lower(i.name), NFD), '[̀-ͯ]', '', 'g'), 'đ', 'd'),?)>0
+            order by i.name,i.id limit ? offset ?
+            """, roomId, roomId, kind, query, size + 1, Math.max(0L, (long) page * size));
         return new RoomCatalogController.CatalogPage<>(rows.size() > size ? rows.subList(0, size) : rows, rows.size() > size);
     }
 
     @GetMapping("/warehouse/catalog")
     public List<Map<String,Object>> all(@RequestParam(defaultValue="0") int page) {
         return jdbc.queryForList("""
-            select id,name,unit,kind,price,for_sale,stock from sale_catalog order by id desc limit 30 offset ?
+            select id,name,unit,kind,price,for_sale,stock from sale_catalog where not archived order by id desc limit 30 offset ?
             """, Math.max(0L, (long) page * 30));
     }
     @PostMapping("/warehouse/catalog")

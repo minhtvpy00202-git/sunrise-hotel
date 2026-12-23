@@ -3,8 +3,9 @@ import Reception from './Reception'
 import type { RoomState } from './Reception'
 import CheckoutDesk from './CheckoutDesk'
 import BookingDesk from './BookingDesk'
+import BookingBoard from './BookingBoard'
 import BookingSettings from './BookingSettings'
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
 import RoomCatalog from './RoomCatalog'
@@ -95,8 +96,17 @@ export default function App() {
     setAvatarVersion(profile.avatarVersion ?? '')
   }
   const customerBooking = username !== null && customer && !canCheckout
+  function navigate(event: React.MouseEvent<HTMLAnchorElement>, next: string) {
+    event.preventDefault()
+    setView(next)
+    workspace.current?.focus({ preventScroll: true })
+  }
+  const workspace = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    workspace.current?.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+  }, [view, username, publicBooking, internal])
   return <main className={publicBooking || customerBooking ? "welcome-shell" : username ? "app-shell" : internal ? "login-shell" : "welcome-shell"}>
-    <a className="skip-link" href="#content">Đến nội dung chính</a>
+    <a className="skip-link" href="#workspace">Đến nội dung chính</a>
     <header><a className="brand" href="/" aria-label="Sunrise Hotel, trang chủ"><span className="brand-mark" aria-hidden="true">S</span><span>SUNRISE<small>HOTEL</small></span></a>{username ? <div className="account">
       <button type="button" className="account-profile" onClick={() => setProfileOpen(true)}
         aria-label={displayName ? `Hồ sơ cá nhân của ${displayName}` : 'Hồ sơ cá nhân'}>
@@ -106,7 +116,8 @@ export default function App() {
       <button className="secondary" onClick={logout}>Đăng xuất</button>
     </div> : <span className="header-caption">Chào mừng đến với Sunrise Hotel</span>}</header>
     {username && profileOpen && <ProfileDialog key={`profile:${username}`} onClose={() => setProfileOpen(false)} onSaved={updateGreeting} />}
-    {username && !publicBooking && !customerBooking && <aside className="sidebar"><p>QUẢN LÝ KHÁCH SẠN</p>{warehouse && <a href="#content" onClick={() => setView('warehouse')} aria-current={view === 'warehouse' && warehouse ? 'page' : undefined}>Danh mục kho bán hàng</a>}{(canCheckout || housekeepingOnly) && <a href="#content" onClick={() => setView('reception')} aria-current={view === 'reception' ? 'page' : undefined}>{housekeepingOnly ? 'Sơ đồ buồng phòng' : 'Sơ đồ lễ tân'}</a>}{canCheckout && <a href="#content" onClick={() => setView('checkout')} aria-current={view === 'checkout' ? 'page' : undefined}>Check out</a>}{canCheckout && <a href="#content" onClick={() => setView('booking')} aria-current={view === 'booking' ? 'page' : undefined}>Đặt phòng</a>}{canCheckout && <a href="#content" onClick={() => setView('customers')} aria-current={view === 'customers' ? 'page' : undefined}>Khách hàng</a>}{canViewRevenue && <a href="#content" onClick={() => setView('revenue')} aria-current={view === 'revenue' ? 'page' : undefined}>{owner ? 'Thống kê doanh thu' : 'Doanh thu cá nhân'}</a>}{owner && <a href="#content" onClick={() => setView('booking-settings')} aria-current={view === 'booking-settings' ? 'page' : undefined}>Cấu hình đặt phòng</a>}{canManageRooms && <a href="#content" onClick={() => setView('rooms')} aria-current={view === 'rooms' ? 'page' : undefined}>Danh mục phòng</a>}{owner && <a href="#content" onClick={() => setView('employees')} aria-current={view === 'employees' ? 'page' : undefined}>Nhân viên</a>}{owner && <a href="#content" onClick={() => setView('accounts')} aria-current={view === 'accounts' ? 'page' : undefined}>Tài khoản</a>}<div className="sidebar-bottom">SUNRISE HOTEL<br /><span>Không gian quản lý</span></div></aside>}
+    {username && !publicBooking && !customerBooking && <aside className="sidebar"><p>QUẢN LÝ KHÁCH SẠN</p>{warehouse && <a href="#workspace" onClick={event => navigate(event, 'warehouse')} aria-current={view === 'warehouse' && warehouse ? 'page' : undefined}>Quản lý kho</a>}{(canCheckout || housekeepingOnly) && <a href="#workspace" onClick={event => navigate(event, 'reception')} aria-current={view === 'reception' ? 'page' : undefined}>{housekeepingOnly ? 'Sơ đồ buồng phòng' : 'Sơ đồ lễ tân'}</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'checkout')} aria-current={view === 'checkout' ? 'page' : undefined}>Check out</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'booking')} aria-current={view === 'booking' ? 'page' : undefined}>Đặt phòng</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'booking-board')} aria-current={view === 'booking-board' ? 'page' : undefined}>Bảng đặt phòng</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'customers')} aria-current={view === 'customers' ? 'page' : undefined}>Khách hàng</a>}{canViewRevenue && <a href="#workspace" onClick={event => navigate(event, 'revenue')} aria-current={view === 'revenue' ? 'page' : undefined}>{owner ? 'Thống kê doanh thu' : 'Doanh thu cá nhân'}</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'booking-settings')} aria-current={view === 'booking-settings' ? 'page' : undefined}>Cấu hình đặt phòng</a>}{canManageRooms && <a href="#workspace" onClick={event => navigate(event, 'rooms')} aria-current={view === 'rooms' ? 'page' : undefined}>Danh mục phòng</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'employees')} aria-current={view === 'employees' ? 'page' : undefined}>Nhân viên</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'accounts')} aria-current={view === 'accounts' ? 'page' : undefined}>Tài khoản</a>}<div className="sidebar-bottom">SUNRISE HOTEL<br /><span>Không gian quản lý</span></div></aside>}
+    <div id="workspace" className="app-workspace" ref={workspace} tabIndex={-1}>
     {publicBooking || customerBooking ? <BookingDesk key={username ?? 'guest'} online customer={customer}
       initialOrders={customerBooking} onBack={!customerBooking ? () => { setPublicBooking(false); if (username) setInternal(true) } : undefined}
       onSignIn={!username ? () => { setCustomerSignIn(true); setPublicBooking(false); setInternal(true); setMessage('') } : undefined} /> : !internal ? <section id="content" className="welcome-content"><p className="eyebrow">SUNRISE HOTEL</p><h1>Mỗi kỳ nghỉ,<br />một khởi đầu mới.</h1><div className="choices">
@@ -117,7 +128,9 @@ export default function App() {
       <label>Tài khoản<input name="username" autoComplete="username" required maxLength={100} /></label>
       <label>Mật khẩu<input name="password" type="password" autoComplete="current-password" required /></label>
       <button className="primary" disabled={busy}>{busy ? "Đang đăng nhập…" : "Đăng nhập"}</button><button className="text-button" type="button" onClick={() => { setInternal(false); setMessage('') }}>Về trang chủ</button>
-    </form></div></section> : view === 'warehouse' && warehouse ? <WarehouseCatalog /> : view === 'reception' && (canCheckout || housekeepingOnly) ? <Reception housekeepingOnly={housekeepingOnly} cachedRooms={receptionRooms} onRoomsLoaded={setReceptionRooms} /> : view === 'checkout' && canCheckout ? <CheckoutDesk /> : view === 'booking' && canCheckout ? <BookingDesk /> : view === 'customers' && canCheckout ? <Customers /> : view === 'revenue' && canViewRevenue ? <RevenueReport owner={owner} /> : view === 'booking-settings' && owner ? <BookingSettings /> : owner && view === 'employees' ? <Accounts key="employees" staff onProfileSaved={updateGreeting} /> : owner && view === 'accounts' ? <Accounts key="accounts" /> : view === 'rooms' && canManageRooms ? <RoomCatalog owner={owner} /> : null}
-    {message && <p className="feedback" role="status">{message}</p>}<footer>Sunrise Hotel · Việt Nam</footer>
+    </form></div></section> : view === 'warehouse' && warehouse ? <WarehouseCatalog /> : view === 'reception' && (canCheckout || housekeepingOnly) ? <Reception housekeepingOnly={housekeepingOnly} cachedRooms={receptionRooms} onRoomsLoaded={setReceptionRooms} /> : view === 'checkout' && canCheckout ? <CheckoutDesk /> : view === 'booking-board' && canCheckout ? <BookingBoard onNew={() => setView('booking')} /> : view === 'booking' && canCheckout ? <BookingDesk /> : view === 'customers' && canCheckout ? <Customers /> : view === 'revenue' && canViewRevenue ? <RevenueReport owner={owner} /> : view === 'booking-settings' && owner ? <BookingSettings /> : owner && view === 'employees' ? <Accounts key="employees" staff onProfileSaved={updateGreeting} /> : owner && view === 'accounts' ? <Accounts key="accounts" /> : view === 'rooms' && canManageRooms ? <RoomCatalog owner={owner} /> : null}
+    {message && <p className="feedback" role="status">{message}</p>}
+    </div>
+    <footer>Sunrise Hotel · Việt Nam</footer>
   </main>
 }

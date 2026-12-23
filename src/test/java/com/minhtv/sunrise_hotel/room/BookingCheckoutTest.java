@@ -71,6 +71,10 @@ class BookingCheckoutTest {
         assertThat(jdbc.queryForObject("select customer_username from booking_orders where id=?",
             String.class, booking.get("id"))).isEqualTo(channel.equals("public") ? "hotel-guest" : null);
         bookings.confirmDeposit((Long) booking.get("id"), new BookingController.Deposit(BigDecimal.valueOf(deposit), "TRANSFER"), () -> "tester");
+        var savedRoom = (java.util.Map<?, ?>) ((List<?>) booking.get("rooms")).getFirst();
+        var breakdown = (tools.jackson.databind.JsonNode) savedRoom.get("price_breakdown");
+        assertThat(breakdown.get(0).get("quantity").asLong()).isPositive();
+        assertThat(breakdown.get(0).get("unitPrice").asLong()).isPositive();
         assertThat(bookings.recent("0910000000", 0, 30, null).content()).singleElement()
             .satisfies(order -> assertThat((java.util.List<?>) order.get("rooms")).hasSize(1));
         var depositWindow = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -266,6 +270,38 @@ class BookingCheckoutTest {
             List.of(), 0L, null), cashier)).hasMessageContaining("Nhập thông tin khách");
         stays.checkIn(walkIn, new StayController.CheckIn(bookedOut, List.of(), 0L, null, true), cashier);
         assertThat(stays.pendingGuests(0)).hasSize(3);
+    }
+
+    @Test
+    void bookingBoardCombinesCurrentRoomStateWithBookedAndActualIntervals() {
+        long type = jdbc.queryForObject("insert into room_types(code,name) values ('BOARD','Phòng thử') returning id", Long.class);
+        long floor = jdbc.queryForObject("insert into floors(code,name) values ('BOARD','Tầng thử') returning id", Long.class);
+        long room = publishedRoom("BOARD-A", "301", type, floor);
+        var zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        var today = LocalDate.now(zone);
+        var midnight = today.atStartOfDay(zone).toInstant();
+        var order = jdbc.queryForObject("""
+            insert into booking_orders(code,request_id,channel,guest_name,phone,guests,total,deposit_due,deposit_paid,confirmed_at)
+            values (?,?,'RECEPTION','Khách lịch','0910000000',1,500000,100000,100000,now()) returning id
+            """, Long.class, UUID.randomUUID(), UUID.randomUUID());
+        long used = addReservation(room, order, midnight.minusSeconds(3600), midnight.plusSeconds(7200));
+        addReservation(room, order, midnight.plusSeconds(14 * 3600), midnight.plusSeconds(86400 + 7200));
+        jdbc.update("update rooms set cleanliness='DIRTY' where id=?", room);
+        jdbc.update("""
+            insert into stays(room_id,reservation_id,checked_in,expected_out,checked_out,rental_mode,guests,rate_snapshot,actor)
+            values (?,?, ?,?,?,'HOUR','[]','{}','cashier')
+            """, room, used, java.sql.Timestamp.from(midnight.minusSeconds(1800)),
+            java.sql.Timestamp.from(midnight.plusSeconds(7200)), java.sql.Timestamp.from(midnight.plusSeconds(3600)));
+        var board = new BookingBoardController(jdbc).board(today, today.plusDays(1));
+        assertThat(board.rooms()).anySatisfy(row -> {
+            assertThat(row.get("id")).isEqualTo(room);
+            assertThat(row.get("cleanliness")).isEqualTo("DIRTY");
+        });
+        assertThat(board.events()).filteredOn(row -> room == (Long) row.get("room_id"))
+            .extracting(row -> row.get("status")).containsExactly("CHECKED_OUT", "BOOKED");
+        assertThat(board.events()).filteredOn(row -> room == (Long) row.get("room_id"))
+            .allSatisfy(row -> assertThat(row.get("deposit_received")).isEqualTo(true));
+        assertThat(bookings.receptionReceipt(order).get("guest_name")).isEqualTo("Khách lịch");
     }
 
     private long addReservation(long room, Long booking, Instant start, Instant end) {

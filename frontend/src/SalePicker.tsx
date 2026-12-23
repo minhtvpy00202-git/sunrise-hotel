@@ -6,8 +6,8 @@ import type { ChargeDraft, SaleItem } from './stayApi'
 
 const maxQuantity = 999999999.999
 const formatQuantity = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 3 })
-export default function SalePicker({ draft, onChange, catalogVersion }: {
-  draft: ChargeDraft; onChange: (draft: ChargeDraft) => void; catalogVersion?: number
+export default function SalePicker({ roomId, draft, onChange, catalogVersion }: {
+  roomId: number; draft: ChargeDraft; onChange: (draft: ChargeDraft) => void; catalogVersion?: number
 }) {
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
@@ -16,7 +16,7 @@ export default function SalePicker({ draft, onChange, catalogVersion }: {
   const filter = useCallback((rows: SaleItem[]) => rows.filter(item =>
     (!kind || item.kind === kind) && foldSearch(item.name).includes(term)), [kind, term])
   const { rows: items, hasNext, loading, error } = useLocalDirectory(
-    '/api/v1/reception/catalog', new URLSearchParams({ query: term, kind }).toString(), page, catalogVersion ?? 0, filter,
+    `/api/v1/reception/rooms/${roomId}/catalog`, new URLSearchParams({ query: term, kind }).toString(), page, catalogVersion ?? 0, filter,
   )
   const message = error || (loading ? 'Đang tải danh mục…' : '')
 
@@ -36,7 +36,7 @@ export default function SalePicker({ draft, onChange, catalogVersion }: {
     <div className="sale-table-scroll"><table className="sale-table">
       <caption className="sr-only">Danh sách hàng hóa và dịch vụ</caption>
       <thead><tr><th scope="col">Tên</th><th scope="col">Đơn vị</th><th scope="col">Đơn giá (đồng)</th>
-        <th scope="col">Tồn</th><th scope="col">Số lượng</th></tr></thead>
+        <th scope="col">Tồn tại phòng</th><th scope="col">Số lượng</th></tr></thead>
       <tbody>{items.map(item => {
         const quantity = draft[item.id]?.quantity ?? '0'
         const amount = Number(quantity)

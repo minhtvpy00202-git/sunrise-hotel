@@ -439,7 +439,7 @@ public class StayController {
         lock(roomId);
         var stay = active(roomId);
         validateChargeStay(stay, input.stayId());
-        insertCharge(stay, input, actor);
+        insertCharge(roomId, stay, input, actor);
     }
 
     @PostMapping(ROOM_STAY + "/charges/batch")
@@ -456,7 +456,7 @@ public class StayController {
             }
         }
         for (var charge : input.charges().stream().sorted(Comparator.comparing(Charge::catalogId)).toList()) {
-            insertCharge(stay, charge, actor);
+            insertCharge(roomId, stay, charge, actor);
         }
     }
 
@@ -466,7 +466,7 @@ public class StayController {
         }
     }
 
-    private void insertCharge(Map<String,Object> stay, Charge input, java.security.Principal actor) {
+    private void insertCharge(long roomId, Map<String,Object> stay, Charge input, java.security.Principal actor) {
         if (input.catalogId() == null) throw error("Chọn hàng hóa/dịch vụ từ danh mục kho");
         var existing = jdbc.queryForList("select stay_id, catalog_id, quantity from stay_charges where request_id=?", input.requestId());
         if (!existing.isEmpty()) {
@@ -477,12 +477,24 @@ public class StayController {
             }
             return;
         }
-        var items = jdbc.queryForList("select name,unit,kind,price from sale_catalog where id=? and for_sale for update", input.catalogId());
+        var items = jdbc.queryForList("select i.name,coalesce(u.name,i.unit) as unit,i.kind,i.price from sale_catalog i left join warehouse_references u on u.id=i.unit_id where i.id=? and i.for_sale and not i.archived for update of i", input.catalogId());
         if (items.isEmpty()) throw error("Mặt hàng không còn được bán");
         var item = items.getFirst();
         if (item.get("kind").equals("PRODUCT")) {
-            int changed = jdbc.update("update sale_catalog set stock=stock-? where id=? and stock>=?", input.quantity(), input.catalogId(), input.quantity());
-            if (changed != 1) throw error("Không đủ tồn kho");
+            var available = jdbc.queryForObject("""
+                select coalesce(sum(remaining),0) from warehouse_room_lots where room_id=? and item_id=? and remaining>0
+                """, BigDecimal.class, roomId, input.catalogId());
+            if (available.compareTo(input.quantity()) < 0) throw error("Phòng không đủ hàng để ghi nhận sử dụng.");
+            jdbc.update("""
+                with slices as (
+                    select lot_id,least(remaining,? - coalesce(sum(remaining) over (
+                        order by lot_id rows between unbounded preceding and 1 preceding),0)) as amount
+                    from warehouse_room_lots where room_id=? and item_id=? and remaining>0
+                )
+                update warehouse_room_lots l set remaining=l.remaining-s.amount
+                from slices s where l.room_id=? and l.lot_id=s.lot_id and s.amount>0
+                """, input.quantity(), roomId, input.catalogId(), roomId);
+            jdbc.update("delete from warehouse_room_lots where room_id=? and item_id=? and remaining=0", roomId, input.catalogId());
         }
         jdbc.update("""
             insert into stay_charges(stay_id,name,unit,quantity,unit_price,actor,request_id,catalog_id)

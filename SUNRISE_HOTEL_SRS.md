@@ -204,7 +204,7 @@ existingStart.isBefore(requestedEnd)
 6. Thực hiện chuyển tiền cọc theo chính sách của khách sạn; khi đủ điều kiện thì xác nhận đơn và phát hành phiếu đặt phòng.
 7. Hết hạn chưa hoàn tất xác nhận theo chính sách: giải phóng giữ chỗ; muốn đặt lại phải kiểm tra phòng lại.
 
-Phiếu đặt phòng có mã, thông tin khách, từng phòng, từng ngày giờ đến/rời, giá dự kiến, tổng đơn, tiền cọc, số còn lại dự kiến, trạng thái. Có thể tải PDF và in giấy.
+Phiếu đặt phòng có mã, thông tin khách, từng phòng, từng ngày giờ đến/rời, số lượng và đơn giá theo báo giá đã lưu, giá dự kiến, tổng đơn, tiền cọc, số còn lại dự kiến, trạng thái. Có thể tải PDF và in giấy.
 
 ### Mã đặt phòng
 
@@ -329,7 +329,14 @@ PROPOSED: các dòng bán phải có snapshot giá; ghi nhận hàng đã tiêu 
 - Quản lý nhập kho, xuất kho/cấp phát; in phiếu nhập/xuất.
 - Tổng kết xuất nhập theo ngày/tháng/quý/năm, báo cáo tồn kho, xuất báo cáo.
 
-### 12.2. PROPOSED
+### 12.2. Quản lý kho hàng bán
+
+- Thủ kho và chủ khách sạn truy cập Quản lý kho. Danh mục kho bán hàng nằm trong phân hệ này và dùng chung với danh sách hàng hóa, dịch vụ của lễ tân.
+- Quản lý đơn vị tính, nhà cung cấp, nhãn hiệu và loại hàng. Hàng hóa và dịch vụ có thể bật/tắt bán. Chỉ xóa hàng hóa khỏi danh mục sau khi đã xuất hết tồn. Phiếu cũ giữ thông tin tại thời điểm lập.
+- Tab Hàng hóa cho khai báo tên, loại hàng, nhãn hiệu và đơn vị tính trước, với tồn bằng 0 và chưa mở bán. Tab Phiếu nhập / xuất dùng để lập chứng từ cho các mặt hàng đã khai báo. Mỗi phiếu nhập hoặc xuất ghi một mặt hàng, số lượng, thời điểm và tài khoản lập phiếu. Phiếu nhập ghi nhà cung cấp, đơn giá sau thuế và thuế suất nếu có. Phiếu xuất ghi người nhận, bắt buộc chọn phòng nhận và chặn số lượng vượt tồn kho chính. Khi lập phiếu, hàng chuyển từ kho chính sang tồn của phòng theo FIFO. Khi lễ tân ghi nhận khách sử dụng, hàng được trừ từ tồn phòng theo FIFO và tính vào bảng kê lưu trú. Nhập thêm dùng dòng hàng hiện có.
+- Phiếu tồn kho chụp lại số lượng của mọi mặt hàng còn tồn tại thời điểm bấm in hoặc lưu PDF. Phiếu ghi thời điểm và tài khoản xuất phiếu. Có thể xem và in tồn kho chính, toàn bộ phòng hoặc một phòng cụ thể. Phiếu nhập, xuất dùng cùng bố cục chứng từ khi lập, xem và in.
+
+### 12.3. PROPOSED
 
 - Phân biệt tài sản quản lý riêng theo mã/serial và tài sản số lượng (như chăn, ga).
 - Theo dõi tình trạng, ngày nhập, giá trị, vị trí hiện tại, lịch sử điều chuyển, bảo trì, thanh lý.
@@ -561,7 +568,7 @@ Các quyết định tại mục này cập nhật và được ưu tiên khi c�
 
 - Không cho âm tồn hàng hóa hoặc tài sản. Nhập kho ghi tên hàng, giá sau thuế và tỷ lệ VAT. Xuất theo FIFO, kể cả khi hàng được chuyển qua các vị trí.
 - Có module CRUD đơn vị do thủ kho quản lý. Mã đơn vị duy nhất, tên được trùng, hỗ trợ cha/con và giá trị quy đổi.
-- Ví dụ DVT01 chai thuộc DVT02 thùng 24 (giá trị quy đổi 24); DVT03 chai thuộc DVT04 thùng 20 (giá trị quy đổi 20). Khi chọn chai hiển thị rõ thuộc quy cách nào.
+- Ví dụ DVT01 chai thuộc DVT02 thùng 24 (giá trị quy đổi 24); DVT03 chai thuộc DVT04 thùng 20 (giá trị quy đổi 20). Khi chọn chai hiển thị rõ thuộc quy cách nào. Hệ số trên đơn vị con là số đơn vị con trong một đơn vị cha. Quan hệ gồm một cấp cha/con. Với hàng mới, tồn và giá bán theo đơn vị lẻ hoặc đơn vị độc lập. Phiếu nhập/xuất có thể chọn đơn vị tồn hoặc đơn vị liên kết trực tiếp và lưu cả số lượng chứng từ lẫn số lượng quy đổi. Báo cáo đổi đơn vị hiển thị theo từng dòng.
 - Chai thuộc thùng 20 và thùng 24 tính tồn riêng, không gộp. Hiển thị được chai và thùng + chai lẻ; ví dụ 121 chai loại thùng 20 = 6 thùng + 1 chai.
 - Kiểm kê theo phòng, khu vực và tổng. Chênh lệch báo chủ, chỉ cập nhật tồn sau chủ duyệt. Ghi +/- chênh lệch vào báo cáo và sổ nhập xuất bằng giao dịch điều chỉnh.
 - Ví dụ nhập 20, bán 10, sổ còn 10 nhưng đếm 9: sau duyệt tồn 9, nhật ký ghi xuất điều chỉnh kiểm kê 1 chai.
@@ -821,3 +828,10 @@ Mục này được ưu tiên khi khác với quy tắc chọn/chuyển gói ở
 - Check-in từ phiếu không yêu cầu nhập hồ sơ trước khi giao phòng. Check-in từng phòng và check-in đoàn trên sơ đồ có lựa chọn nhập thông tin khách sau. Luồng này giảm thời gian chờ khi nhiều khách nhận phòng cùng lúc.
 - Lễ tân dùng mục Thông tin khách còn thiếu trên sơ đồ để bổ sung hồ sơ theo lượt lưu trú, kể cả khi phòng đã trả. Lưu hồ sơ không thay đổi giờ nhận thực tế hoặc lịch sử thanh toán.
 - Danh sách phiếu tại quầy tách nhóm chưa nhận đủ phòng và đã nhận đủ phòng. Phiếu chỉ vào nhóm đã nhận đủ khi mọi phòng trên phiếu đã có lượt check-in, kể cả các phòng đã checkout.
+
+## 37. Bảng đặt phòng theo ngày
+
+- Lễ tân, quản lý và chủ xem bảng phòng theo ngày với cột phòng cố định, khoảng xem tối đa 31 ngày và dải màu theo giờ nhận/trả. Các lượt giữ chỗ còn hiệu lực, đã đặt, đang ở và đã trả có màu riêng. Lượt đang ở quá giờ tiếp tục xuất hiện trên lịch đến thời điểm tải.
+- Tìm theo phòng, loại phòng, tên khách hoặc mã phiếu. Lọc tình trạng đặt, tiền cọc và vệ sinh. Số liệu phòng tổng hợp theo trạng thái hiện tại, độc lập với ngày đang xem. Phòng trống là phòng đang phục vụ và chưa có khách.
+- Đánh dấu đổi khách trong ngày nếu lượt trước trả và lượt sau nhận trong cùng ngày Việt Nam theo thời gian thực tế khi có, hoặc thời gian dự kiến. Chọn dải lịch để mở chi tiết phiếu và thực hiện nhận hoặc trả phòng theo quy tắc hiện hành.
+- Bảng có bộ lọc nhanh Đã nhận hôm nay, Sẽ nhận hôm nay và Sẽ nhận ngày mai theo ngày Việt Nam. Lượt đã nhận dùng giờ thực tế, lượt sắp nhận dùng lịch đã xác nhận.

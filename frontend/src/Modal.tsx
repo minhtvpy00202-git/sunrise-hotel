@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 
-export default function Modal({ title, busy, onClose, children, wide = false, draggable = false }: {
-  wide?: boolean; draggable?: boolean; title: string; busy: boolean; onClose: () => void; children: ReactNode
+export default function Modal({ title, busy, onClose, children, wide = false, draggable = false, className }: {
+  className?: string; wide?: boolean; draggable?: boolean; title: string; busy: boolean; onClose: () => void; children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -45,7 +45,7 @@ export default function Modal({ title, busy, onClose, children, wide = false, dr
     dialog.style.translate = `${offset.current.x}px ${offset.current.y}px`
   }
 
-  return <dialog ref={ref} className={`editor-modal${wide ? " editor-modal-wide" : ""}`} aria-labelledby={titleId}
+  return <dialog ref={ref} className={`editor-modal${wide ? " editor-modal-wide" : ""}${className ? ` ${className}` : ""}`} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!busy) onClose() }}>
     <div className={`modal-heading${draggable ? ' modal-heading-draggable' : ''}`}
       onPointerDown={draggable ? startDrag : undefined} onPointerMove={draggable ? moveDrag : undefined}

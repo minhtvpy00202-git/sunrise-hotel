@@ -29,4 +29,18 @@ class WarehouseAccessTest {
                 .andExpect(status().isForbidden());
         }
     }
+    @Test
+    void warehouseEndpointsAreLimitedToOwnerAndWarehouseKeeper() throws Exception {
+        var mvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
+        for (var role : new String[] { "OWNER", "WAREHOUSE_KEEPER", "MANAGER", "RECEPTIONIST", "HOUSEKEEPING", "CUSTOMER" }) {
+            var username = "warehouse-access-" + role.toLowerCase(java.util.Locale.ROOT);
+            jdbc.update("insert into app_users(username,password_hash) values (?, 'unused')", username);
+            jdbc.update("insert into app_user_roles values (?,?)", username, role);
+            int expected = role.equals("OWNER") || role.equals("WAREHOUSE_KEEPER") ? 200 : 403;
+            for (var path : new String[] { "items", "references", "documents", "inventory" }) {
+                mvc.perform(get("/api/v1/warehouse/" + path).with(user(username).roles(role)))
+                    .andExpect(status().is(expected));
+            }
+        }
+    }
 }

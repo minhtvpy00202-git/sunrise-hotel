@@ -1,0 +1,76 @@
+.warehouse-menu, .warehouse-toolbar, .warehouse-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+.warehouse-menu, .warehouse-toolbar { margin-block: .75rem; }
+.warehouse-menu button[aria-current="page"] { background: #142a46; color: white; }
+.warehouse-toolbar > input { flex: 1 1 13rem; min-width: 0; }
+.warehouse-toolbar > button { white-space: nowrap; }
+.warehouse-scroll { overflow-x: auto; }
+.warehouse-scroll table, .warehouse-print-sheet table { width: 100%; border-collapse: collapse; }
+.warehouse-scroll th, .warehouse-scroll td { text-align: left; }
+.warehouse-scroll tbody th { background: transparent; }
+.warehouse-scroll td:last-child .warehouse-actions { min-width: 10rem; }
+.warehouse-actions button { padding: .35rem .65rem; }
+.warehouse-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 1rem; }
+.warehouse-form > p, .warehouse-form > .warehouse-actions { grid-column: 1 / -1; margin: 0; }
+.warehouse-detail { display: grid; grid-template-columns: minmax(8rem, auto) 1fr; gap: .5rem 1rem; }
+.warehouse-detail dd { margin: 0; overflow-wrap: anywhere; }
+.warehouse-print-sheet { display: none; }
+
+@media print {
+  body:has(> .warehouse-print-sheet) > :not(.warehouse-print-sheet) { display: none !important; }
+  body:has(> .warehouse-print-sheet) { display: block; height: auto; overflow: visible; background: white; color: black; }
+  .warehouse-print-sheet { display: block; }
+  body > .warehouse-print-sheet, body > .warehouse-print-sheet * { visibility: visible; }
+  .warehouse-print-sheet h1 { font-size: 24pt; margin: .25em 0; }
+  .warehouse-print-sheet th, .warehouse-print-sheet td { padding: .4em; border: 1px solid #aaa; text-align: left; }
+  .warehouse-print-sheet thead { display: table-header-group; }
+  .warehouse-print-sheet tr { break-inside: avoid; }
+}
+
+.editor-modal.warehouse-voucher-modal {
+  width: min(1480px, calc(100% - clamp(16px, 4vw, 64px)));
+  padding: clamp(14px, 2.2vw, 28px);
+}
+.warehouse-unit-field { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; }
+.warehouse-unit-field > button { min-width: 48px; min-height: 48px; font-size: 1.35rem; }
+.warehouse-voucher { grid-column: 1 / -1; margin-block: .5rem 1rem; padding: clamp(.65rem, 2.2vw, 1.4rem); border: 1px solid #aab6c5; background: white; }
+.warehouse-voucher-header { display: grid; grid-template-columns: 1fr 2fr 1fr; align-items: start; gap: .75rem; padding-bottom: .85rem; border-bottom: 1px solid #aab6c5; }
+.warehouse-voucher-header h2 { margin: 0; text-align: center; font-size: 1.35rem; text-transform: uppercase; }
+.warehouse-voucher-header div > span, .warehouse-voucher small { display: block; margin-top: .2rem; }
+.warehouse-voucher-header > span { text-align: right; }
+.warehouse-voucher-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .75rem 1rem; margin: 1rem 0; }
+.warehouse-voucher-meta > div { display: flex; flex-direction: column; gap: .25rem; min-width: 0; overflow-wrap: anywhere; }
+.warehouse-voucher-product { margin-bottom: .75rem; }
+.warehouse-voucher-lines { overflow-x: auto; }
+.warehouse-voucher-lines table { width: 100%; border-collapse: collapse; }
+.warehouse-voucher-lines :is(th, td) { border: 1px solid #aab6c5; text-align: left; padding: .5rem; vertical-align: top; overflow-wrap: anywhere; }
+.warehouse-voucher-lines th { background: #eef2f6; }
+.warehouse-form .warehouse-voucher-lines table { table-layout: fixed; min-width: 33rem; }
+.warehouse-form .warehouse-voucher-lines[data-kind="IN"] table { min-width: 55rem; }
+.warehouse-form .warehouse-voucher-lines th:nth-child(1) { width: 3.25rem; white-space: nowrap; }
+.warehouse-form .warehouse-voucher-lines th:nth-child(3) { width: 12rem; }
+.warehouse-form .warehouse-voucher-lines th:nth-child(4) { width: 7.5rem; }
+.warehouse-form .warehouse-voucher-lines th:nth-child(5) { width: 10rem; }
+.warehouse-form .warehouse-voucher-lines th:nth-child(6) { width: 5.5rem; }
+.warehouse-form .warehouse-voucher-lines th:nth-child(7) { width: 10rem; }
+.warehouse-form .warehouse-voucher-lines td:is(:nth-child(4), :nth-child(5), :nth-child(6), :nth-child(7)) {
+  font-variant-numeric: tabular-nums;
+}
+.warehouse-voucher-signatures { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; margin-top: 1.25rem; min-height: 5.5rem; text-align: center; font-weight: 600; }
+.warehouse-voucher-signatures small { font-weight: normal; }
+@media (max-width: 560px) {
+  .warehouse-voucher-header { grid-template-columns: 1fr auto; }
+  .warehouse-voucher-header h2 { grid-row: 2; grid-column: 1 / -1; text-align: left; }
+}
+@media print {
+  .warehouse-print-sheet .warehouse-voucher { border: 0; margin: 0; padding: 0; color: black; }
+  .warehouse-print-sheet .warehouse-voucher-header { grid-template-columns: 1fr 2fr 1fr; }
+  .warehouse-print-sheet .warehouse-voucher-header h2 { grid-area: auto; text-align: center; }
+  .warehouse-print-sheet .warehouse-voucher-lines { overflow: visible; }
+  .warehouse-voucher-signatures { break-inside: avoid; }
+}
+.warehouse-scroll .app-dropdown:has(button[aria-label^="Đơn vị tồn"]) { min-width: 10rem; }

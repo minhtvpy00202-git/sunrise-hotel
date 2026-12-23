@@ -445,6 +445,12 @@ public class BookingController {
         return receipt(id);
     }
 
+    @GetMapping("/reception/bookings/{id}")
+    @Transactional(readOnly=true, isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public Map<String,Object> receptionReceipt(@PathVariable Long id) {
+        return receipt(id);
+    }
+
     private Map<String,Object> receipt(Long id) {
         var rows = bookingRows("where id=?", id);
         if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu đặt phòng.");
@@ -475,12 +481,22 @@ public class BookingController {
         var details = jdbc.queryForList("""
             select rr.booking_id, rr.room_id, r.number,t.name as type, rr.starts_at,rr.ends_at,rr.price_snapshot->>'mode' as mode,
                 (rr.price_snapshot->>'total')::numeric as total,
+                (select jsonb_agg(jsonb_build_object('label', price.label, 'quantity', price.quantity,
+                    'unitPrice', price.unit_price) order by price.position)::text
+                 from (
+                    select part->>'label' as label, (part->>'unitPrice')::numeric as unit_price,
+                        sum((part->>'quantity')::bigint) as quantity, min(position) as position
+                    from jsonb_array_elements(coalesce(rr.price_snapshot->'parts', '[]'::jsonb)) with ordinality as line(part, position)
+                    group by 1, 2
+                 ) price) as price_breakdown,
                 exists(select 1 from stays used where used.reservation_id=rr.id) as checked_in
             from room_reservations rr join rooms r on r.id=rr.room_id join room_types t on t.id=r.room_type_id
             where rr.booking_id=any(?) order by rr.id
             """, new org.springframework.jdbc.support.SqlArrayValue("bigint", (Object[]) ids));
         for (var room : details) {
             var bookingId = (Long) room.remove("booking_id");
+            var breakdown = (String) room.remove("price_breakdown");
+            if (breakdown != null) room.put("price_breakdown", json.readTree(breakdown));
             roomsByOrder.computeIfAbsent(bookingId, ignored -> new ArrayList<>()).add(room);
         }
         orders.forEach(order -> order.put("rooms", roomsByOrder.getOrDefault(order.get("id"), List.of())));

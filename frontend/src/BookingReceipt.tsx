@@ -36,6 +36,15 @@ function ReceiptContent({ receipt, online, printing = false, actions, footer, ch
         <strong>Phòng {room.number} <span>({room.type})</span></strong>
         <span>{formatTime(room.starts_at)} → {formatTime(room.ends_at)} <span>· {modeLabel[room.mode]}</span></span>
         <strong className="booking-ticket-price">{amount(room.total)}</strong>
+        {!!room.price_breakdown?.length && <div className="booking-ticket-breakdown">
+          {room.price_breakdown.map(line => {
+            const unit = line.label === 'Tiền ngày' ? ' ngày' : line.label === 'Tiền đêm' ? ' đêm'
+              : line.label.includes('giờ đầu') || line.label.includes('giờ tiếp') ? ' giờ' : ''
+            return <span key={`${line.label}-${line.unitPrice}`}>
+              {line.label} · {line.quantity}{unit} × {amount(line.unitPrice)} = {amount(line.quantity * line.unitPrice)}
+            </span>
+          })}
+        </div>}
       </li>)}
     </ul>
     <dl className="booking-ticket-totals">

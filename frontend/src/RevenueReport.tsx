@@ -1,3 +1,4 @@
+import Modal from './Modal'
 import Dropdown from './Dropdown'
 import { useEffect, useState } from 'react'
 import DepositReport from './DepositReport'
@@ -69,6 +70,7 @@ function ReportTable({ rows, breakdown, label }: { rows: Row[]; breakdown: Break
 }
 
 function RevenueSummary({ owner }: { owner: boolean }) {
+  const [showTotals, setShowTotals] = useState(false)
   const [period, setPeriod] = useState<Period>('MONTH')
   const [date, setDate] = useState(() => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date()))
   const [from, setFrom] = useState(date + 'T00:00')
@@ -127,12 +129,17 @@ function RevenueSummary({ owner }: { owner: boolean }) {
     {report && total && <>
       <div className="revenue-heading">
         <p>{timeLabel(report.from)} đến trước {timeLabel(report.to)} · Giờ Việt Nam</p>
-        <button onClick={() => downloadReport(report, activeBreakdown)}>Tải CSV</button>
+        <div className="booking-actions">
+          <button type="button" aria-haspopup="dialog" onClick={() => setShowTotals(true)}>Tổng quan doanh thu</button>
+          <button type="button" onClick={() => downloadReport(report, activeBreakdown)}>Tải CSV</button>
+        </div>
       </div>
-      <dl className="revenue-totals">
-        {columns.map(([key, label]) => <div key={key}><dt>{label}</dt>
-          <dd>{money(total[key])}{key !== 'checkouts' && ' đ'}</dd></div>)}
-      </dl>
+      {showTotals && <Modal title="Tổng quan doanh thu" busy={false} onClose={() => setShowTotals(false)}>
+        <dl className="revenue-totals">
+          {columns.map(([key, label]) => <div key={key}><dt>{label}</dt>
+            <dd>{money(total[key])}{key !== 'checkouts' && ' đ'}</dd></div>)}
+        </dl>
+      </Modal>}
       <h2>Diễn biến doanh thu</h2>
       {timeline.length > 1 && <ul className="revenue-bars">
         {timeline.map(row => <li key={row.label}>
