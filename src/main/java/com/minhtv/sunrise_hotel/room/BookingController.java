@@ -35,7 +35,7 @@ public class BookingController {
         """;
     private static final BigDecimal ZERO = BigDecimal.ZERO;
     private static final String ROOM_RATES = """
-        select r.id, r.number, r.booking_capacity, t.name, t.description,
+        select r.id, r.number, r.booking_capacity, t.name,
             (select image.id from room_images image where image.room_id=r.id and image.position=0) as cover_id,
             rate.first_hour, rate.next_hour, rate.day_price, rate.night_price,
             rate.early_first, rate.early_next, rate.late_first, rate.late_next
@@ -108,7 +108,7 @@ public class BookingController {
     }
 
     private Settings settings() {
-        return jdbc.query("select * from booking_settings where id=1", (r, i) -> new Settings(
+        return jdbc.query("select deposit_required, deposit_method, deposit_value, deposit_min, deposit_max, day_in, day_out, night_in, night_out from booking_settings where id=1", (r, i) -> new Settings(
             r.getBoolean("deposit_required"), r.getString("deposit_method"), r.getBigDecimal("deposit_value"),
             r.getBigDecimal("deposit_min"), r.getBigDecimal("deposit_max"), r.getObject("day_in", LocalTime.class),
             r.getObject("day_out", LocalTime.class), r.getObject("night_in", LocalTime.class),
@@ -157,24 +157,40 @@ public class BookingController {
     }
 
     @GetMapping({"/reception/bookings/availability", "/public/bookings/availability"})
-    public List<RoomOption> availability(@RequestParam Instant startsAt, @RequestParam Instant endsAt,
-            @RequestParam(defaultValue="1") int guests,
-            @RequestParam(defaultValue="1") int count, jakarta.servlet.http.HttpServletRequest request) {
+    public RoomCatalogController.CatalogPage<RoomOption> availability(@RequestParam Instant startsAt,
+            @RequestParam Instant endsAt, @RequestParam(defaultValue="1") int guests,
+            @RequestParam(defaultValue="1") int count, @RequestParam(defaultValue="0") int page,
+            jakarta.servlet.http.HttpServletRequest request) {
         boolean online = isOnline(request);
         var config = requireSettings();
         var interval = new Interval(startsAt, endsAt);
         validateInterval(interval, Instant.now());
-        if (guests < 1 || guests > 1000 || count < 1 || count > 100) throw bad("Số khách hoặc số phòng không hợp lệ.");
-        var rooms = jdbc.queryForList(ROOM_RATES + availabilitySql(online) + " order by r.number,r.id",
-            Timestamp.from(endsAt), Timestamp.from(startsAt), Timestamp.from(startsAt))
-            .stream().map(row -> option(row, interval, config)).toList();
-        if (!online) return rooms;
-        var byCapacity = rooms.stream().sorted(Comparator.comparing(RoomOption::capacity).reversed()).toList();
-        if (byCapacity.size() < count) return List.of();
-        int largest = byCapacity.stream().limit(count - 1L).mapToInt(RoomOption::capacity).sum();
-        int last = byCapacity.get(count - 1).capacity();
-        if (largest + last < guests) return List.of();
-        return rooms.stream().filter(room -> largest + Math.min(last, room.capacity()) >= guests).toList();
+        if (guests < 1 || guests > 1000 || count < 1 || count > 100 || page < 0) {
+            throw bad("Số khách, số phòng hoặc trang không hợp lệ.");
+        }
+        var available = ROOM_RATES + availabilitySql(online);
+        var args = new ArrayList<Object>(List.of(Timestamp.from(endsAt), Timestamp.from(startsAt), Timestamp.from(startsAt)));
+        if (online) {
+            available = "with available as (" + available + """
+                ), largest as (
+                    select booking_capacity, row_number() over(order by booking_capacity desc,id) as rank
+                    from available order by booking_capacity desc,id limit ?
+                ), capacity as (
+                    select coalesce(sum(booking_capacity) filter(where rank<?),0) as preceding,
+                        max(booking_capacity) filter(where rank=?) as tail from largest
+                )
+                select a.* from available a cross join capacity c
+                where c.preceding + least(c.tail,a.booking_capacity)>=? and c.tail is not null
+                """;
+            args.add(count);
+            args.add(count);
+            args.add(count);
+            args.add(guests);
+        }
+        args.add((long) page * 30);
+        var rows = jdbc.queryForList(available + " order by number,id limit 31 offset ?", args.toArray());
+        return new RoomCatalogController.CatalogPage<>(
+            rows.stream().limit(30).map(row -> option(row, interval, config)).toList(), rows.size() > 30);
     }
 
     @PostMapping({"/reception/bookings/quote", "/public/bookings/quote"})
@@ -236,9 +252,18 @@ public class BookingController {
     }
 
     @GetMapping("/reception/bookings")
-    public List<Map<String,Object>> recent() {
-        return jdbc.queryForList("select id from booking_orders order by id desc limit 100", Long.class)
-            .stream().map(this::receipt).toList();
+    public RoomCatalogController.CatalogPage<Map<String,Object>> recent(@RequestParam(defaultValue="") String query,
+            @RequestParam(defaultValue="0") int page) {
+        var orders = bookingRows("""
+            where strpos(lower(concat_ws(' ',b.code,b.guest_name,b.phone)),lower(?))>0
+                or exists(select 1 from room_reservations rr join rooms r on r.id=rr.room_id
+                    where rr.booking_id=b.id and strpos(lower(r.number),lower(?))>0)
+            order by b.id desc limit 31 offset ?
+            """, query, query, Math.max(0L, (long) page * 30));
+        boolean hasNext = orders.size() > 30;
+        if (hasNext) orders = orders.subList(0, 30);
+        attachBookingRooms(orders);
+        return new RoomCatalogController.CatalogPage<>(orders, hasNext);
     }
 
     @PostMapping("/reception/bookings/{id}/deposit")
@@ -276,35 +301,69 @@ public class BookingController {
     }
 
     private Map<String,Object> receipt(Long id) {
-        var rows = jdbc.queryForList("""
+        var rows = bookingRows("where id=?", id);
+        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu đặt phòng.");
+        attachBookingRooms(rows);
+        return rows.getFirst();
+    }
+
+    private List<Map<String,Object>> bookingRows(String suffix, Object... parameters) {
+        return jdbc.queryForList("""
             select id,code,channel,guest_name,phone,guests,total,deposit_due,deposit_paid,created_at,
               case when confirmed_at is not null then 'CONFIRMED'
                 when exists(select 1 from room_reservations rr where rr.booking_id=b.id and rr.hold_expires_at>statement_timestamp())
                 then 'HELD' else 'EXPIRED' end as status,
               (select min(hold_expires_at) from room_reservations rr where rr.booking_id=b.id) as expires_at
-            from booking_orders b where id=?
-            """, id);
-        if (rows.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu đặt phòng.");
-        var result = rows.getFirst();
-        result.put("rooms", jdbc.queryForList("""
-            select r.number,t.name as type, rr.starts_at,rr.ends_at,rr.price_snapshot->>'mode' as mode,
+            from booking_orders b
+            """ + " " + suffix, parameters);
+    }
+
+    private void attachBookingRooms(List<Map<String,Object>> orders) {
+        if (orders.isEmpty()) return;
+        var ids = orders.stream().map(order -> (Long) order.get("id")).toArray(Long[]::new);
+        var roomsByOrder = new HashMap<Long, List<Map<String,Object>>>();
+        var details = jdbc.queryForList("""
+            select rr.booking_id, r.number,t.name as type, rr.starts_at,rr.ends_at,rr.price_snapshot->>'mode' as mode,
                 (rr.price_snapshot->>'total')::numeric as total
             from room_reservations rr join rooms r on r.id=rr.room_id join room_types t on t.id=r.room_type_id
-            where rr.booking_id=? order by rr.id
-            """, id));
-        return result;
+            where rr.booking_id=any(?) order by rr.id
+            """, new org.springframework.jdbc.support.SqlArrayValue("bigint", (Object[]) ids));
+        for (var room : details) {
+            var bookingId = (Long) room.remove("booking_id");
+            roomsByOrder.computeIfAbsent(bookingId, ignored -> new ArrayList<>()).add(room);
+        }
+        orders.forEach(order -> order.put("rooms", roomsByOrder.getOrDefault(order.get("id"), List.of())));
     }
 
     private Quote quote(Selection input, Settings config, boolean online, Instant now) {
         validateDistinctRooms(input);
-        var options = new ArrayList<RoomOption>();
+        var ids = new ArrayList<Long>();
+        var starts = new ArrayList<String>();
+        var ends = new ArrayList<String>();
         for (var choice : input.rooms()) {
-            var interval = choice.interval();
-            validateInterval(interval, now);
-            var rows = jdbc.queryForList(ROOM_RATES + availabilitySql(online) + " and r.id=?",
-                Timestamp.from(interval.endsAt()), Timestamp.from(interval.startsAt()), Timestamp.from(interval.startsAt()), choice.roomId());
-            if (rows.isEmpty()) throw conflict("Một phòng không còn trống trong khoảng đã chọn. Hãy tìm lại phòng.");
-            options.add(option(rows.getFirst(), interval, config));
+            validateInterval(choice.interval(), now);
+            ids.add(choice.roomId());
+            starts.add(choice.interval().startsAt().toString());
+            ends.add(choice.interval().endsAt().toString());
+        }
+        var available = jdbc.queryForList("""
+            select candidate.* from unnest(?::bigint[], ?::timestamptz[], ?::timestamptz[]) with ordinality
+                as chosen(room_id,starts_at,ends_at,position)
+            cross join lateral (
+            """ + ROOM_RATES + availabilitySql(online)
+                .replace("reservation.starts_at < ?", "reservation.starts_at < chosen.ends_at")
+                .replace("reservation.ends_at > ?", "reservation.ends_at > chosen.starts_at")
+                .replace("s.expected_out > ?", "s.expected_out > chosen.starts_at")
+                + " and r.id=chosen.room_id) candidate order by chosen.position",
+            new org.springframework.jdbc.support.SqlArrayValue("bigint", ids.toArray()),
+            new org.springframework.jdbc.support.SqlArrayValue("timestamptz", starts.toArray()),
+            new org.springframework.jdbc.support.SqlArrayValue("timestamptz", ends.toArray()));
+        if (available.size() != input.rooms().size()) {
+            throw conflict("Một phòng không còn trống trong khoảng đã chọn. Hãy tìm lại phòng.");
+        }
+        var options = new ArrayList<RoomOption>();
+        for (int index = 0; index < available.size(); index++) {
+            options.add(option(available.get(index), input.rooms().get(index).interval(), config));
         }
         if (online && input.rooms().stream().map(Choice::interval).distinct().count() != 1) {
             throw bad("Các phòng đặt trực tuyến phải có cùng thời gian lưu trú.");
@@ -363,7 +422,7 @@ public class BookingController {
 
     private RoomOption option(Map<String,Object> room, Interval interval, Settings config) {
         return new RoomOption((Long)room.get("id"), (String)room.get("number"),
-            (String)room.get("name"), (String)room.get("description"), (Integer)room.get("booking_capacity"), (Long)room.get("cover_id"),
+            (String)room.get("name"), null, (Integer)room.get("booking_capacity"), (Long)room.get("cover_id"),
             RentalPricing.price(room, interval.startsAt(), interval.endsAt(),
                 config.dayIn(), config.dayOut(), config.nightIn(), config.nightOut()));
     }

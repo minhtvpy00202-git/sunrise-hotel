@@ -45,6 +45,8 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
   const guests = Number(partyInput)
   const count = Number(countInput)
   const [choices, setChoices] = useState<ChosenRoom[]>([])
+  const [optionPage, setOptionPage] = useState(0)
+  const [hasMoreOptions, setHasMoreOptions] = useState(false)
   const [options, setOptions] = useState<RoomOption[] | null>(null)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [receipt, setReceipt] = useState<BookingReceipt | null>(null)
@@ -77,12 +79,18 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
     event.preventDefault()
     resetQuote()
     if (online) setChoices([])
+    await loadOptions(0)
+  }
+
+  async function loadOptions(page: number) {
     setBusy(true)
     setMessage('')
-    setOptions(null)
     try {
-      const params = new URLSearchParams({ ...apiInterval(interval), guests: String(guests), count: String(online ? count : 1) })
-      setOptions(await bookingRequest<RoomOption[]>(path + '/availability?' + params))
+      const params = new URLSearchParams({ ...apiInterval(interval), guests: String(guests), count: String(online ? count : 1), page: String(page) })
+      const result = await bookingRequest<{ content: RoomOption[]; hasNext: boolean }>(path + '/availability?' + params)
+      setOptions(result.content)
+      setOptionPage(page)
+      setHasMoreOptions(result.hasNext)
       setSearchedInterval(interval)
     } catch (error) {
       setMessage((error as Error).message)
@@ -162,7 +170,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
         </form>
         <div className="booking-columns">
           {options && <div aria-label="Kết quả tìm phòng">
-            <h2>Phòng phù hợp ({options.length})</h2>
+            <h2>Phòng phù hợp</h2>
             {!options.length && <p>Không có phòng phù hợp trong thời gian đã chọn.</p>}
             <div className="booking-room-list">{options.map(room => {
               const selected = choices.some(choice => choice.room.id === room.id)
@@ -171,7 +179,6 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
                   src={roomPhotoUrl(room.id, room.coverId)} alt={`Ảnh đại diện phòng ${room.number}`} />}
                 <div><h3>{`Phòng ${room.number} · ${room.type}`}</h3>
                   {room.capacity && <p>Tối đa {room.capacity} khách</p>}
-                  {online && room.description && <p>{room.description}</p>}
                   <PriceDetails room={room} />
                 </div>
                 <div className="booking-option-actions">
@@ -184,6 +191,10 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
                 </div>
               </article>
             })}</div>
+            {(optionPage > 0 || hasMoreOptions) && <div className="deposit-pagination">
+              <button disabled={busy || optionPage === 0} onClick={() => loadOptions(optionPage - 1)}>Trang trước</button>
+              <button disabled={busy || !hasMoreOptions} onClick={() => loadOptions(optionPage + 1)}>Trang sau</button>
+            </div>}
           </div>}
           {!!choices.length && <form className="booking-panel booking-cart" onSubmit={submit}>
             <fieldset disabled={busy}>

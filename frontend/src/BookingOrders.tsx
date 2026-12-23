@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import MoneyInput from './MoneyInput'
 import { bookingRequest, hotelDate, modeLabel } from './bookingApi'
@@ -28,10 +28,31 @@ export default function BookingOrders() {
   const [query, setQuery] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  function load() {
-    return bookingRequest<BookingReceipt[]>('/reception/bookings').then(setOrders).catch(error => setMessage(error.message))
+  const [term, setTerm] = useState('')
+  const [page, setPage] = useState(0)
+  const [hasNext, setHasNext] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setTerm(query.trim()); setPage(0) }, 250)
+    return () => window.clearTimeout(timer)
+  }, [query])
+  const load = useCallback(async () => {
+    const params = new URLSearchParams({ query: term, page: String(page) })
+    return bookingRequest<{ content: BookingReceipt[]; hasNext: boolean }>('/reception/bookings?' + params)
+  }, [term, page])
+  function show(result: { content: BookingReceipt[]; hasNext: boolean }) {
+    setOrders(result.content)
+    setHasNext(result.hasNext)
   }
-  useEffect(() => { void load() }, [])
+  function refresh() {
+    return load().then(show).catch(error => setMessage(error.message))
+  }
+  useEffect(() => {
+    let active = true
+    Promise.resolve().then(() => active ? load() : undefined)
+      .then(result => { if (active && result) show(result) })
+      .catch(error => { if (active) setMessage(error.message) })
+    return () => { active = false }
+  }, [load])
 
   async function confirm(event: FormEvent<HTMLFormElement>, receipt: BookingReceipt) {
     event.preventDefault()
@@ -45,23 +66,19 @@ export default function BookingOrders() {
       setMessage('Đã ghi nhận cọc và xác nhận đặt phòng.')
     } catch (error) {
       setMessage((error as Error).message)
-      await load()
+      await refresh()
     } finally {
       setBusy(false)
     }
   }
-  const term = query.trim().toLocaleLowerCase('vi')
-  const filtered = orders.filter(order =>
-    `${order.code} ${order.guest_name} ${order.phone} ${order.rooms.map(room => room.number).join(' ')}`.toLocaleLowerCase('vi').includes(term))
-
   return <>
     <div className="booking-fields">
       <label>Tìm mã đặt phòng, khách hoặc số phòng<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
-      <button type="button" onClick={load}>Tải lại</button>
+      <button type="button" onClick={refresh}>Tải lại</button>
     </div>
     {message && <p className="booking-feedback" role="status">{message}</p>}
-    {!filtered.length && <p>Không có phiếu đặt phòng phù hợp.</p>}
-    <div className="booking-publication-list">{filtered.map(receipt => <article className="booking-panel" key={receipt.id}>
+    {!orders.length && <p>Không có phiếu đặt phòng phù hợp.</p>}
+    <div className="booking-publication-list">{orders.map(receipt => <article className="booking-panel" key={receipt.id}>
       <BookingReceiptView receipt={receipt} />
       {receipt.status === 'HELD' && <form className="booking-fields" onSubmit={event => confirm(event, receipt)}>
         <label>Số tiền cọc thực nhận (đồng)<MoneyInput name="amount" min={receipt.deposit_due} defaultValue={receipt.deposit_due} /></label>
@@ -71,5 +88,9 @@ export default function BookingOrders() {
         <button className="primary" disabled={busy}>Xác nhận đã nhận cọc</button>
       </form>}
     </article>)}</div>
+    {(page > 0 || hasNext) && <div className="deposit-pagination">
+      <button type="button" disabled={busy || page === 0} onClick={() => setPage(page - 1)}>Trang trước</button>
+      <button type="button" disabled={busy || !hasNext} onClick={() => setPage(page + 1)}>Trang sau</button>
+    </div>}
   </>
 }

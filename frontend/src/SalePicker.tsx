@@ -12,35 +12,50 @@ export default function SalePicker({ draft, onChange, catalogVersion }: {
 }) {
   const [items, setItems] = useState<SaleItem[]>([])
   const [query, setQuery] = useState('')
+  const [term, setTerm] = useState('')
+  const [page, setPage] = useState(0)
+  const [hasNext, setHasNext] = useState(false)
   const [kind, setKind] = useState('')
   const [message, setMessage] = useState('Đang tải danh mục…')
   useEffect(() => {
-    fetch('/api/v1/reception/catalog').then(async response => {
+    const timer = window.setTimeout(() => { setTerm(normalize(query.trim())); setPage(0) }, 200)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const params = new URLSearchParams({ query: term, kind, page: String(page) })
+    Promise.resolve().then(async () => {
+      controller.signal.throwIfAborted()
+      const response = await fetch('/api/v1/reception/catalog?' + params, { signal: controller.signal })
       if (!response.ok) throw new Error('Không tải được danh mục kho.')
-      setItems(await response.json())
+      const result: { content: SaleItem[]; hasNext: boolean } = await response.json()
+      if (controller.signal.aborted) return
+      setItems(result.content)
+      setHasNext(result.hasNext)
       setMessage('')
-    }).catch(error => setMessage(error.message))
-  }, [catalogVersion])
+    }).catch(error => { if (!controller.signal.aborted) setMessage(error.message) })
+    return () => controller.abort()
+  }, [catalogVersion, term, kind, page])
 
   function changeQuantity(item: SaleItem, quantity: string) {
     onChange({ ...draft, [item.id]: { item, quantity, requestId: draft[item.id]?.requestId ?? crypto.randomUUID() } })
   }
 
   const overStock = Object.values(draft).find(({ item, quantity }) => item.kind === 'PRODUCT' && Number(quantity) > item.stock)
-  const visible = items.filter(item => (!kind || item.kind === kind) && normalize(item.name).includes(normalize(query)))
   return <>
     <label>Tìm hàng hóa, dịch vụ<input type="search" value={query} onChange={event => setQuery(event.target.value)}
       placeholder="Nhập tên, ví dụ nước" /></label>
     <div className="sale-kind-badges" aria-label="Lọc hàng hóa và dịch vụ">
       {[['PRODUCT', 'Hàng hóa'], ['SERVICE', 'Dịch vụ']].map(([value, label]) => <button type="button" key={value}
-        aria-pressed={kind === value} onClick={() => setKind(current => current === value ? '' : value)}>{label}</button>)}
+        aria-pressed={kind === value} onClick={() => { setKind(current => current === value ? '' : value); setPage(0) }}>{label}</button>)}
     </div>
     {message && <p role="status">{message}</p>}
     <div className="sale-table-scroll"><table className="sale-table">
       <caption className="sr-only">Danh sách hàng hóa và dịch vụ</caption>
       <thead><tr><th scope="col">Tên</th><th scope="col">Đơn vị</th><th scope="col">Đơn giá (đồng)</th>
         <th scope="col">Tồn</th><th scope="col">Số lượng</th></tr></thead>
-      <tbody>{visible.map(item => {
+      <tbody>{items.map(item => {
         const quantity = draft[item.id]?.quantity ?? '0'
         const amount = Number(quantity)
         const limit = item.kind === 'PRODUCT' ? Math.min(item.stock, maxQuantity) : maxQuantity
@@ -61,7 +76,11 @@ export default function SalePicker({ draft, onChange, catalogVersion }: {
         </tr>
       })}</tbody>
     </table></div>
+    {(page > 0 || hasNext) && <div className="deposit-pagination">
+      <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Trang trước</button>
+      <button type="button" disabled={!hasNext} onClick={() => setPage(page + 1)}>Trang sau</button>
+    </div>}
     {overStock && <p role="alert">Số lượng {overStock.item.name} vượt tồn kho.</p>}
-    {!message && !visible.length && <p>Không có mặt hàng phù hợp được thủ kho đánh dấu bán.</p>}
+    {!message && !items.length && <p>Không có mặt hàng phù hợp được thủ kho đánh dấu bán.</p>}
   </>
 }

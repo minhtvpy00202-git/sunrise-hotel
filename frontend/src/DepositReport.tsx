@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import { BookingReceiptView } from './BookingOrders'
 import Modal from './Modal'
@@ -14,28 +14,7 @@ const columns = [
 type Sort = typeof columns[number][0]
 type Direction = 'ASC' | 'DESC'
 type Deposit = { id: number; code: string; guest: string; amount: number; at: string; method: string | null; actor: string | null }
-const pageSize = 30
-
-const nameOrder = new Intl.Collator('vi-VN', { sensitivity: 'accent' })
-const methodOrder: Record<string, number> = { CASH: 1, TRANSFER: 2 }
-const sortValue: Record<Sort, (row: Deposit) => string | number | null> = {
-  GUEST: row => row.guest,
-  AMOUNT: row => row.amount,
-  TIME: row => Date.parse(row.at),
-  METHOD: row => row.method ? methodOrder[row.method] ?? null : null,
-  ACTOR: row => row.actor,
-  CODE: row => row.code,
-}
-
-function compareDeposits(a: Deposit, b: Deposit, sort: Sort, direction: Direction) {
-  const first = sortValue[sort](a)
-  const second = sortValue[sort](b)
-  if (first === null) return second === null ? b.id - a.id : 1
-  if (second === null) return -1
-  const comparison = typeof first === 'number' && typeof second === 'number'
-    ? first - second : nameOrder.compare(String(first), String(second))
-  return comparison === 0 ? b.id - a.id : direction === 'ASC' ? comparison : -comparison
-}
+type DepositPage = { rows: Deposit[]; hasNext: boolean }
 
 function methodLabel(method: string | null) {
   if (method === 'CASH') return 'Tiền mặt'
@@ -67,7 +46,7 @@ export default function DepositReport() {
   const [sort, setSort] = useState<Sort>('TIME')
   const [direction, setDirection] = useState<Direction>('DESC')
   const [page, setPage] = useState(0)
-  const [data, setData] = useState<Deposit[]>()
+  const [data, setData] = useState<DepositPage>()
   const [selected, setSelected] = useState<Deposit>()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -83,20 +62,24 @@ export default function DepositReport() {
 
   useEffect(() => {
     const controller = new AbortController()
+    const params = new URLSearchParams(filters)
+    params.set('sort', sort)
+    params.set('descending', String(direction === 'DESC'))
+    params.set('page', String(page))
     setLoading(true)
     setError('')
     // Let effect cleanup cancel this run before starting the network request.
     Promise.resolve().then(() => {
       controller.signal.throwIfAborted()
-      return fetch('/api/v1/revenue/deposits?' + filters, { signal: controller.signal })
+      return fetch('/api/v1/revenue/deposits?' + params, { signal: controller.signal })
     })
       .then(response => readStayResponse(response, 'Không tải được danh sách tiền cọc.'))
       .then(response => response.json())
-      .then((result: Deposit[]) => { if (!controller.signal.aborted) setData(result) })
+      .then((result: DepositPage) => { if (!controller.signal.aborted) setData(result) })
       .catch(error => { if (!controller.signal.aborted) { setError(error.message); setData(undefined) } })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [filters])
+  }, [filters, sort, direction, page])
 
   function changeFilters(event: ChangeEvent<HTMLFormElement>) {
     const params = new URLSearchParams()
@@ -112,10 +95,6 @@ export default function DepositReport() {
     setPage(0)
   }
 
-  const sortedRows = useMemo(() => data ? [...data].sort((a, b) => compareDeposits(a, b, sort, direction)) : [],
-    [data, sort, direction])
-  const pageCount = Math.ceil(sortedRows.length / pageSize)
-  const rows = sortedRows.slice(page * pageSize, (page + 1) * pageSize)
   return <>
     <form className="revenue-filters" onChange={changeFilters} onSubmit={event => event.preventDefault()} onReset={() => {
       setDraftFilters('')
@@ -130,8 +109,8 @@ export default function DepositReport() {
       <button type="reset">Xóa bộ lọc</button>
     </form>
     {error && <p role="alert">{error}</p>}
-    {!loading && data && data.length === 0 && <p>Không có khoản cọc phù hợp.</p>}
-    {data && data.length > 0 && <>
+    {!loading && data && data.rows.length === 0 && <p>Không có khoản cọc phù hợp.</p>}
+    {data && data.rows.length > 0 && <>
       <div className="bill-table-scroll" tabIndex={0} role="region" aria-label="Danh sách tiền cọc đã nhận" aria-busy={loading}>
         <table className="bill-table deposit-table">
           <thead><tr>{columns.map(([key, label]) => <th key={key} scope="col"
@@ -140,7 +119,7 @@ export default function DepositReport() {
               {sort === key && <span aria-hidden="true">{direction === 'ASC' ? ' ↑' : ' ↓'}</span>}
             </button>
           </th>)}</tr></thead>
-          <tbody>{rows.map(deposit => <tr key={deposit.id}>
+          <tbody>{data.rows.map(deposit => <tr key={deposit.id}>
             <th scope="row">{deposit.guest}</th>
             <td>{money(deposit.amount)}</td><td>{hotelDate(deposit.at)}</td>
             <td>{methodLabel(deposit.method)}</td><td>{deposit.actor ?? 'Chưa ghi nhận'}</td>
@@ -150,11 +129,9 @@ export default function DepositReport() {
         </table>
       </div>
       <div className="deposit-pagination">
-        <span>{money(data.length)} khoản cọc{pageCount > 1 && ` · Trang ${page + 1}/${pageCount}`}</span>
-        {pageCount > 1 && <>
-          <button disabled={loading || page === 0} onClick={() => setPage(page - 1)}>Trang trước</button>
-          <button disabled={loading || page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Trang sau</button>
-        </>}
+        <span>Trang {page + 1}</span>
+        <button disabled={loading || page === 0} onClick={() => setPage(page - 1)}>Trang trước</button>
+        <button disabled={loading || !data.hasNext} onClick={() => setPage(page + 1)}>Trang sau</button>
       </div>
     </>}
     {selected && <DepositBooking deposit={selected} onClose={() => setSelected(undefined)} />}

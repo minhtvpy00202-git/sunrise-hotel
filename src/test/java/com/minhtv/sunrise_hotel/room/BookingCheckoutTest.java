@@ -55,6 +55,8 @@ class BookingCheckoutTest {
             new BookingController.Choice(room, new BookingController.Interval(start, end))));
         var request = new MockHttpServletRequest();
         request.setServletPath("/api/v1/" + channel + "/bookings");
+        var available = bookings.availability(start, end, 1, 1, 0, request);
+        assertThat(available.content()).extracting(BookingController.RoomOption::id).containsExactly(room);
         var quote = bookings.quote(selection, request);
         assertThat(quote.rooms().getFirst().price().mode()).isEqualTo("DAY");
         assertThat(quote.deposit()).isEqualByComparingTo(BigDecimal.valueOf(deposit));
@@ -69,18 +71,20 @@ class BookingCheckoutTest {
         assertThat(jdbc.queryForObject("select customer_username from booking_orders where id=?",
             String.class, booking.get("id"))).isEqualTo(channel.equals("public") ? "hotel-guest" : null);
         bookings.confirmDeposit((Long) booking.get("id"), new BookingController.Deposit(BigDecimal.valueOf(deposit), "TRANSFER"), () -> "tester");
+        assertThat(bookings.recent("0910000000", 0).content()).singleElement()
+            .satisfies(order -> assertThat((java.util.List<?>) order.get("rooms")).hasSize(1));
         var depositWindow = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         var ownerAuth = authenticate("owner", "ROLE_OWNER");
         var otherCashier = authenticate("another", "ROLE_RECEPTIONIST");
         var code = booking.get("code").toString().substring(0, 8).toUpperCase();
-        var depositPage = depositReport.list("Khách", code, "test", depositWindow.minusHours(1), depositWindow.plusHours(1), ownerAuth);
+        var depositPage = depositReport.list("Khách", code, "test", depositWindow.minusHours(1), depositWindow.plusHours(1), "AMOUNT", false, 0, ownerAuth).rows();
         assertThat(depositPage).hasSize(1);
         var received = depositPage.getFirst();
         assertThat(received.method()).isEqualTo("TRANSFER");
         assertThat(received.actor()).isEqualTo("tester");
         assertMoney(received.amount(), deposit);
         assertThat(bookings.depositBooking(received.id(), ownerAuth).get("code")).isEqualTo(received.code());
-        assertThat(depositReport.list("", "", "", null, null, otherCashier)).isEmpty();
+        assertThat(depositReport.list("", "", "", null, null, "TIME", true, 0, otherCashier).rows()).isEmpty();
         assertThatThrownBy(() -> bookings.depositBooking(received.id(), otherCashier))
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
 

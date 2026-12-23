@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { hotelDate } from './bookingApi'
 import { readStayResponse } from './stayApi'
 
@@ -47,12 +47,6 @@ const columns = [
   ['Check-in gần nhất', (customer: Customer) => customer.lastCheckIn],
 ] as const
 
-const collator = new Intl.Collator('vi-VN', { numeric: true, sensitivity: 'base' })
-const pageSize = 30
-function searchable(value: string) {
-  return value.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('vi-VN').replaceAll('đ', 'd')
-}
-
 function displayCell(label: string, value: string | number | null) {
   if (value === null || value === '') return '—'
   if (typeof value !== 'string') return value
@@ -63,6 +57,8 @@ function displayCell(label: string, value: string | number | null) {
 export default function Customers() {
   const [customers, setCustomers] = useState<Customer[]>([])
   const [search, setSearch] = useState('')
+  const [term, setTerm] = useState('')
+  const [hasNext, setHasNext] = useState(false)
   const [group, setGroup] = useState<Group>('ALL')
   const [account, setAccount] = useState('')
   const [kind, setKind] = useState('')
@@ -73,46 +69,35 @@ export default function Customers() {
   const [error, setError] = useState('')
 
   useEffect(() => {
+    const timer = window.setTimeout(() => { setTerm(search); setPage(0) }, 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
+    const params = new URLSearchParams({ search: term, group, account, kind, sort: String(order.column),
+      descending: String(order.descending), page: String(page) })
     const controller = new AbortController()
     setLoading(true)
     setError('')
     Promise.resolve().then(() => {
       controller.signal.throwIfAborted()
-      return fetch('/api/v1/customers', { signal: controller.signal, cache: 'no-store' })
+      return fetch('/api/v1/customers?' + params, { signal: controller.signal, cache: 'no-store' })
     })
       .then(response => readStayResponse(response, 'Không tải được danh sách khách hàng.'))
       .then(response => response.json())
-      .then((rows: Customer[]) => { if (!controller.signal.aborted) setCustomers(rows) })
+      .then((result: { rows: Customer[]; hasNext: boolean }) => {
+        if (!controller.signal.aborted) { setCustomers(result.rows); setHasNext(result.hasNext) }
+      })
       .catch(error => { if (!controller.signal.aborted) setError(error.message) })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [revision])
-
-  const rows = useMemo(() => {
-    const term = searchable(search.trim())
-    const value = columns[order.column][1]
-    return customers.filter(customer => (
-      (group === 'ALL' || guestGroups(customer).includes(group))
-      && (!account || (account === 'yes') === (customer.accounts.length > 0))
-      && (!kind || (kind === 'UNKNOWN' ? !customer.kind : customer.kind === kind))
-      && (!term || searchable(columns.map(([, cell]) => cell(customer)).join(' ')).includes(term))
-    )).sort((a, b) => {
-      const first = value(a)
-      const second = value(b)
-      if (first === null || first === '') return second === null || second === '' ? collator.compare(a.id, b.id) : 1
-      if (second === null || second === '') return -1
-      const result = typeof first === 'number' && typeof second === 'number' ? first - second : collator.compare(String(first), String(second))
-      return result === 0 ? collator.compare(a.id, b.id) : order.descending ? -result : result
-    })
-  }, [customers, search, group, account, kind, order])
-
-  const pageCount = Math.ceil(rows.length / pageSize)
+  }, [revision, term, group, account, kind, order, page])
 
   return <section id="content" className="management-content customer-directory">
     <h1>Quản lý khách hàng</h1>
     <div className="revenue-filters">
       <label className="customer-search">Tìm khách hàng<input type="search" value={search} onChange={event => {
-        setSearch(event.target.value); setPage(0)
+        setSearch(event.target.value)
       }} placeholder="Tên, điện thoại, giấy tờ hoặc tài khoản" /></label>
       <label>Nhóm khách<select value={group} onChange={event => { setGroup(event.target.value as Group); setPage(0) }}>
         {Object.entries(customerGroups).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -128,8 +113,8 @@ export default function Customers() {
     </div>
     {loading && customers.length === 0 && <p role="status">Đang tải danh sách khách hàng…</p>}
     {error && <p role="alert">{error}</p>}
-    {!loading && !error && rows.length === 0 && <p>Không có khách hàng phù hợp.</p>}
-    {rows.length > 0 && <>
+    {!loading && !error && customers.length === 0 && <p>Không có khách hàng phù hợp.</p>}
+    {customers.length > 0 && <>
       <div className="bill-table-scroll" role="region" aria-label="Danh sách khách hàng" tabIndex={0}>
         <table className="bill-table customer-table">
           <thead><tr>{columns.map(([label], index) => <th scope="col" key={label}
@@ -139,18 +124,16 @@ export default function Customers() {
               setPage(0)
             }}>{label}{order.column === index && <span aria-hidden="true">{order.descending ? ' ↓' : ' ↑'}</span>}</button>
           </th>)}</tr></thead>
-          <tbody>{rows.slice(page * pageSize, (page + 1) * pageSize).map(customer => <tr key={customer.id}>
+          <tbody>{customers.map(customer => <tr key={customer.id}>
             <th scope="row">{customer.name ?? customer.accounts[0] ?? '—'}</th>
             {columns.slice(1).map(([label, value]) => <td key={label}>{displayCell(label, value(customer))}</td>)}
           </tr>)}</tbody>
         </table>
       </div>
       <div className="deposit-pagination">
-        <span>{rows.length.toLocaleString('vi-VN')} hồ sơ{pageCount > 1 && ` · Trang ${page + 1}/${pageCount}`}</span>
-        {pageCount > 1 && <>
-          <button disabled={page === 0} onClick={() => setPage(page - 1)}>Trang trước</button>
-          <button disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Trang sau</button>
-        </>}
+        <span>Trang {page + 1}</span>
+        <button disabled={loading || page === 0} onClick={() => setPage(page - 1)}>Trang trước</button>
+        <button disabled={loading || !hasNext} onClick={() => setPage(page + 1)}>Trang sau</button>
       </div>
     </>}
   </section>

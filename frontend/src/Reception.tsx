@@ -11,14 +11,20 @@ function canCheckIn({ room, bookingStatus, hasActiveStay }: RoomState) {
     bookingStatus === 'AVAILABLE' && !hasActiveStay
 }
 
-export default function Reception({ cachedRooms, onRoomsLoaded }: {
-  cachedRooms: RoomState[] | null; onRoomsLoaded: Dispatch<SetStateAction<RoomState[] | null>>
+const statusGroups: Record<string, string> = {
+  OCCUPIED: 'presence', OUT: 'presence', VACANT: 'presence',
+  CLEAN: 'cleanliness', DIRTY: 'cleanliness',
+  MAINTENANCE: 'operation', IN_SERVICE: 'operation',
+}
+
+export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly }: {
+  housekeepingOnly: boolean; cachedRooms: RoomState[] | null; onRoomsLoaded: Dispatch<SetStateAction<RoomState[] | null>>
 }) {
   const [stayAction, setStayAction] = useState<{ room: RoomState; action: string } | null>(null)
   const [groupCheckIn, setGroupCheckIn] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
-  const request = useRef<Promise<void> | null>(null)
+  const request = useRef<{ url: string; pending: Promise<void>; controller: AbortController } | null>(null)
   const mounted = useRef(false)
   const [filters, setFilters] = useState<string[]>([])
   const [menuPosition, setMenuPosition] = useState({ x: 0, y: 0, atPointer: false })
@@ -26,6 +32,7 @@ export default function Reception({ cachedRooms, onRoomsLoaded }: {
   const [showStates, setShowStates] = useState(false)
   const [selected, setSelected] = useState<RoomState | null>(null)
   const [query, setQuery] = useState('')
+  const [term, setTerm] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   function openRoomMenu(entry: RoomState, x: number, y: number, atPointer: boolean) {
@@ -71,23 +78,37 @@ export default function Reception({ cachedRooms, onRoomsLoaded }: {
     }
   }, [selected, menuPosition, showStates])
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(query), 200)
+    return () => window.clearTimeout(timer)
+  }, [query])
+
   const load = useCallback(() => {
-    if (request.current) return request.current
+    const params = new URLSearchParams({ query: term })
+    filters.forEach(key => params.set(statusGroups[key], key))
+    const url = '/api/v1/reception/board?' + params
+    if (request.current?.url === url) return request.current.pending
+    request.current?.controller.abort()
+    const controller = new AbortController()
     setLoading(true)
     setLoadError('')
-    const pending = fetch('/api/v1/reception/board').then(async response => {
+    const pending = Promise.resolve().then(() => {
+      controller.signal.throwIfAborted()
+      return fetch(url, { signal: controller.signal })
+    }).then(async response => {
       if (!response.ok) throw new Error('Không tải được sơ đồ phòng.')
       const rooms: RoomState[] = await response.json()
-      if (mounted.current) onRoomsLoaded(rooms)
+      if (!controller.signal.aborted && mounted.current) onRoomsLoaded(rooms)
     }).catch(() => {
-      if (mounted.current) setLoadError('Không tải được sơ đồ phòng. Hãy bấm Tải lại để thử lại.')
+      if (!controller.signal.aborted && mounted.current) setLoadError('Không tải được sơ đồ phòng. Hãy bấm Tải lại để thử lại.')
     }).finally(() => {
+      if (request.current?.controller !== controller) return
       request.current = null
       if (mounted.current) setLoading(false)
     })
-    request.current = pending
+    request.current = { url, pending, controller }
     return pending
-  }, [onRoomsLoaded])
+  }, [onRoomsLoaded, filters, term])
   useEffect(() => {
     mounted.current = true
     void load()
@@ -120,17 +141,23 @@ export default function Reception({ cachedRooms, onRoomsLoaded }: {
         ? { ...current, bookingStatus, room: { ...current.room, ...state } } : current
       onRoomsLoaded(current => current?.map(update) ?? null)
       setSelected(current => current && update(current))
+      void load()
       setToast(true)
     } catch (error) { setMessage((error as Error).message) } finally { setBusy(false) }
   }
   const badges = [['OCCUPIED', 'Đang có khách'], ['OUT', 'Khách ra ngoài'], ['DIRTY', 'Cần dọn'], ['CLEAN', 'Sạch'], ['MAINTENANCE', 'Đang sửa chữa'], ['IN_SERVICE', 'Đang phục vụ']] as const
-  function matches(entry: RoomState, key: string) {
-    if (key === 'OCCUPIED') return entry.room.presence === 'OCCUPIED' || entry.room.presence === 'OUT'
-    return [entry.room.presence, entry.room.cleanliness, entry.room.operationalStatus].includes(key)
+  const boardBadges = housekeepingOnly
+    ? [['OCCUPIED', 'Khách trong phòng'], ['OUT', 'Khách ra ngoài'], ['VACANT', 'Phòng trống'], ['DIRTY', 'Bẩn / Cần dọn'], ['CLEAN', 'Sạch']]
+    : badges
+  function toggleFilter(key: string) {
+    setFilters(current => {
+      const otherGroups = current.filter(value => statusGroups[value] !== statusGroups[key])
+      return current.includes(key) ? otherGroups : [...otherGroups, key]
+    })
   }
   const groupId = stayAction?.action === 'checkout' ? stayAction.room.stayGroupId : null
   function refreshBoard() { void load() }
-  const visible = (cachedRooms ?? []).filter(entry => filters.every(key => matches(entry, key)) && `${entry.room.number} ${entry.room.roomType.name} ${entry.room.floor.name}`.toLocaleLowerCase('vi').includes(query.toLocaleLowerCase('vi')))
+  const visible = cachedRooms ?? []
   const floors = [...new Map(visible.map(({ room }) => [room.floor.id, room.floor])).values()].sort(compareFloors)
   return <section id="content" className="management-content reception-board">
     {toast && createPortal(<div className="room-status-toast" role="status">Đã đổi trạng thái thành công</div>, document.body)}
@@ -140,15 +167,15 @@ export default function Reception({ cachedRooms, onRoomsLoaded }: {
     </div>, document.body)}
 
     <div className="reception-controls">
-      <h1>Sơ đồ phòng lễ tân</h1>
+      <h1>{housekeepingOnly ? 'Sơ đồ buồng phòng' : 'Sơ đồ phòng lễ tân'}</h1>
       <div className="board-filters">
         <label>Tìm phòng<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <div className="reception-actions">
           <button disabled={busy || loading} onClick={refreshBoard}>Tải lại</button>
-          <button className="primary" disabled={busy} onClick={() => setGroupCheckIn(true)}>Check in khách đoàn</button>
+          {!housekeepingOnly && <button className="primary" disabled={busy} onClick={() => setGroupCheckIn(true)}>Check in khách đoàn</button>}
         </div>
       </div>
-      <div className="status-badges" role="group" aria-label="Lọc trạng thái phòng"><span>Trạng thái</span><button aria-pressed={!filters.length} onClick={() => setFilters([])}>Tất cả</button>{badges.map(([key, label]) => <button key={key} className={`status-badge state-${key.toLowerCase()}`} aria-pressed={filters.includes(key)} onClick={() => setFilters(current => current.includes(key) ? current.filter(value => value !== key) : [...current, key])}>{label}</button>)}</div>
+      <div className="status-badges" role="group" aria-label="Lọc trạng thái phòng"><span>Trạng thái</span><button aria-pressed={!filters.length} onClick={() => setFilters([])}>Tất cả</button>{boardBadges.map(([key, label]) => <button key={key} className={`status-badge state-${key.toLowerCase()}`} aria-pressed={filters.includes(key)} onClick={() => toggleFilter(key)}>{label}</button>)}</div>
       {message && <p role="status">{message}</p>}
       {loadError && <p role="alert">{loadError}</p>}
     </div>
@@ -174,6 +201,10 @@ export default function Reception({ cachedRooms, onRoomsLoaded }: {
               }}>
               <strong>{room.number}</strong>
               <span>{room.roomType.name}</span>
+              {housekeepingOnly ? <>
+                <span className="room-status-label">{room.presence === 'OUT' ? 'Khách ra ngoài' : room.presence === 'OCCUPIED' ? 'Khách trong phòng' : 'Phòng trống'}</span>
+                <span className="room-status-label">{room.cleanliness === 'CLEAN' ? 'Sạch' : room.presence === 'OUT' ? 'Cần dọn' : 'Bẩn'}</span>
+              </> : <>
               <span className={`room-status-label state-${room.cleanliness.toLowerCase()}`}>{room.cleanliness === 'CLEAN' ? 'Sạch' : 'Bẩn'}</span>
               <span className={`room-status-label state-${!room.active ? 'inactive' : room.operationalStatus.toLowerCase()}`}>
                 {!room.active ? 'Ngừng phục vụ' : room.operationalStatus === 'MAINTENANCE' ? 'Đang sửa chữa' : 'Đang phục vụ'}
@@ -181,6 +212,7 @@ export default function Reception({ cachedRooms, onRoomsLoaded }: {
               {room.presence !== 'VACANT' && <span className={`room-status-label state-${room.presence.toLowerCase()}`}>
                 {badges.find(([key]) => key === room.presence)?.[1]}
               </span>}
+              </>}
             </button>
           })}
       </div>
@@ -188,8 +220,12 @@ export default function Reception({ cachedRooms, onRoomsLoaded }: {
     {!loading && !loadError && !visible.length && <p>Không có phòng phù hợp.</p>}
     </div>
     {selected && createPortal(<><div className="context-dismiss" onClick={() => { if (!busy) setSelected(null) }} /><div ref={menuRef} className="room-context-menu" role="dialog" aria-label={`Thao tác phòng ${selected.room.number}`} onKeyDown={event => { if (event.key === 'Escape' && !busy) setSelected(null) }}>
-      <strong>Phòng {selected.room.number}</strong>{selected.room.presence !== 'VACANT' && !selected.hasActiveStay && <p role="alert">Phòng có trạng thái khách nhưng thiếu lượt check-in. Cần đối chiếu dữ liệu trước khi thanh toán.</p>}
-      {busy ? <p role="status">Đang cập nhật trạng thái phòng…</p> : <>
+      <strong>Phòng {selected.room.number}</strong>{!housekeepingOnly && selected.room.presence !== 'VACANT' && !selected.hasActiveStay && <p role="alert">Phòng có trạng thái khách nhưng thiếu lượt check-in. Cần đối chiếu dữ liệu trước khi thanh toán.</p>}
+      {busy ? <p role="status">Đang cập nhật trạng thái phòng…</p> : housekeepingOnly ? (
+        selected.room.active && selected.room.operationalStatus === 'IN_SERVICE' && selected.room.cleanliness === 'DIRTY'
+          ? <button autoFocus onClick={() => clean(selected, 'CLEAN')}>Đã dọn xong</button>
+          : <p>Phòng hiện không cần xác nhận dọn.</p>
+      ) : <>
         {canCheckIn(selected) && <button onClick={() => { setStayAction({ room: selected, action: 'checkin' }); setSelected(null) }}>Check in</button>}
         {selected.hasActiveStay && <>
           <button onClick={() => { setStayAction({ room: selected, action: 'checkout' }); setSelected(null) }}>Check out</button>

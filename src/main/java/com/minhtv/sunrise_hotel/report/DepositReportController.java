@@ -25,12 +25,24 @@ public class DepositReportController {
 
     public record DepositRow(long id, UUID code, String guest, BigDecimal amount, Instant at, String method, String actor) {}
 
+    public record Page(List<DepositRow> rows, boolean hasNext) {}
+
+    private static final java.util.Map<String,String> SORTS = java.util.Map.of(
+        "GUEST", "lower(guest_name)", "AMOUNT", "deposit_paid", "TIME", "deposit_at",
+        "METHOD", "deposit_payment_method", "ACTOR", "lower(deposit_actor)", "CODE", "code");
+
     @GetMapping
     @Transactional(readOnly=true)
-    public List<DepositRow> list(@RequestParam(defaultValue="") String guest, @RequestParam(defaultValue="") String code,
+    public Page list(@RequestParam(defaultValue="") String guest, @RequestParam(defaultValue="") String code,
             @RequestParam(defaultValue="") String confirmedBy, @RequestParam(required=false) LocalDateTime from,
             @RequestParam(required=false) LocalDateTime to,
-            Authentication actor) {
+            @RequestParam(defaultValue="TIME") String sort,
+            @RequestParam(defaultValue="true") boolean descending,
+            @RequestParam(defaultValue="0") long page, Authentication actor) {
+        var order = SORTS.get(sort);
+        if (order == null || page < 0 || page > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cột sắp xếp hoặc trang không hợp lệ.");
+        }
         if (from != null && to != null && !from.isBefore(to)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Khoảng thời gian nhận cọc không hợp lệ.");
         }
@@ -55,11 +67,14 @@ public class DepositReportController {
             filters.append(" and deposit_at<?");
             parameters.add(Timestamp.from(to.atZone(HOTEL_ZONE).toInstant()));
         }
-        return jdbc.query("""
+        parameters.add(page * 30);
+        var rows = jdbc.query("""
             select id,code,guest_name,deposit_paid,deposit_at,deposit_payment_method,deposit_actor
-            """ + filters,
+            """ + filters + " order by " + order + (descending ? " desc" : " asc")
+                + " nulls last, id desc limit 31 offset ?",
             (row, index) -> new DepositRow(row.getLong("id"), row.getObject("code", UUID.class),
                 row.getString("guest_name"), row.getBigDecimal("deposit_paid"), row.getTimestamp("deposit_at").toInstant(),
                 row.getString("deposit_payment_method"), row.getString("deposit_actor")), parameters.toArray());
+        return new Page(rows.size() > 30 ? rows.subList(0, 30) : rows, rows.size() > 30);
     }
 }

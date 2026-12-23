@@ -4,6 +4,8 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,9 +22,21 @@ public class CustomerController {
         String birthDate, String gender, String document, String nationality, String address,
         long bookings, long stays, boolean walkIn, boolean bookedStay, Instant lastBooking, Instant lastCheckIn) {}
 
+    public record Page(List<Customer> rows, boolean hasNext) {}
+
+    private static final List<String> SORTS = List.of("name", "phones", "accounts", "customer_group", "guest->>'kind'",
+        "guest->>'birthDate'", "guest->>'gender'", "guest->>'document'", "guest->>'nationality'",
+        "guest->>'address'", "bookings", "stays", "last_booking", "last_check_in");
+
     @GetMapping
-    public List<Customer> list() {
-        return jdbc.query("""
+    public Page list(@RequestParam(defaultValue="") String search, @RequestParam(defaultValue="ALL") String group,
+            @RequestParam(defaultValue="") String account, @RequestParam(defaultValue="") String kind,
+            @RequestParam(defaultValue="0") int sort, @RequestParam(defaultValue="false") boolean descending,
+            @RequestParam(defaultValue="0") int page) {
+        if (sort < 0 || sort >= SORTS.size() || page < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cột sắp xếp hoặc trang không hợp lệ.");
+        }
+        var rows = jdbc.query("""
             with guest_rows as (
                 select s.id as stay_id, s.checked_in, rr.booking_id, guest,
                     lower(regexp_replace(trim(guest->>'name'), '\\s+', ' ', 'g')) as name_key,
@@ -32,7 +46,7 @@ public class CustomerController {
                 from stays s left join room_reservations rr on rr.id=s.reservation_id
                 cross join lateral jsonb_array_elements(s.guests) with ordinality as g(guest, ordinal)
             ), guests as (
-                select *, case
+                select stay_id, checked_in, booking_id, guest, name_key, case
                     when document_key is not null and guest->>'kind'='VN_ADULT' then 'VN:' || document_key
                     when document_key is not null and nationality_key is not null and guest->>'kind' like 'FOREIGN_%'
                         then 'PASS:' || nationality_key || ':' || document_key
@@ -40,7 +54,7 @@ public class CustomerController {
                 end as identity
                 from guest_rows
             ), bookings as (
-                select b.*, lower(regexp_replace(trim(b.guest_name), '\\s+', ' ', 'g')) as name_key,
+                select b.id, b.customer_username, b.created_at, b.guest_name, b.phone, lower(regexp_replace(trim(b.guest_name), '\\s+', ' ', 'g')) as name_key,
                     'BOOK:' || lower(regexp_replace(trim(b.guest_name), '\\s+', ' ', 'g')) || ':' ||
                     regexp_replace(b.phone, '[^0-9+]', '', 'g') as contact_key
                 from booking_orders b
@@ -77,12 +91,29 @@ public class CustomerController {
                     max(at) filter (where booking_id is not null) as last_booking,
                     max(at) filter (where stay_id is not null) as last_check_in
                 from records group by identity
+            ), filtered as (
+                select identity, name, phones, accounts, guest, bookings, stays, walk_in, booked_stay, last_booking, last_check_in,
+                    concat_ws(' ', case when walk_in then 'Khách vãng lai đã check-in' end,
+                        case when bookings>0 and stays=0 then 'Đã đặt, chưa lưu trú' end,
+                        case when bookings>0 and stays>0 then 'Đã đặt và đã lưu trú' end,
+                        case when accounts is not null and stays=0 then 'Có tài khoản, chưa từng ở' end,
+                        case when booked_stay and bookings=0 then 'Khách lưu trú theo đơn đặt' end) as customer_group
+                from customers
+                where case ? when 'WALK_IN' then walk_in when 'NOT_STAYED' then bookings>0 and stays=0
+                    when 'BOOKED_STAY' then bookings>0 and stays>0 when 'ACCOUNT_ONLY' then accounts is not null and stays=0
+                    when 'COMPANION' then booked_stay and bookings=0 else true end
+                  and case ? when 'yes' then accounts is not null when 'no' then accounts is null else true end
+                  and case ? when '' then true when 'UNKNOWN' then guest->>'kind' is null else guest->>'kind'=? end
             )
             select identity, name, phones, accounts, guest->>'kind' as kind, guest->>'birthDate' as birth_date,
                 guest->>'gender' as gender, guest->>'document' as document, guest->>'nationality' as nationality,
                 guest->>'address' as address, bookings, stays, walk_in, booked_stay, last_booking, last_check_in
-            from customers
-            """, (row, index) -> {
+            from filtered
+            where strpos(translate(regexp_replace(normalize(lower(concat_ws(' ', name, phones, accounts, customer_group,
+                guest->>'document', guest->>'address', guest->>'nationality', guest->>'gender')), NFD),
+                '[̀-ͯ]', '', 'g'), 'đ', 'd'), ?) > 0
+            """ + " order by " + "(" + SORTS.get(sort) + ")" + (descending ? " desc" : " asc")
+                + " nulls last, identity limit 31 offset ?", (row, index) -> {
                 var lastBooking = row.getTimestamp("last_booking");
                 var lastCheckIn = row.getTimestamp("last_check_in");
                 return new Customer(row.getString("identity"), row.getString("name"),
@@ -91,7 +122,9 @@ public class CustomerController {
                     row.getString("nationality"), row.getString("address"), row.getLong("bookings"), row.getLong("stays"),
                     row.getBoolean("walk_in"), row.getBoolean("booked_stay"),
                     lastBooking == null ? null : lastBooking.toInstant(), lastCheckIn == null ? null : lastCheckIn.toInstant());
-            });
+            }, group, account, kind, kind, java.text.Normalizer.normalize(search.strip().toLowerCase(java.util.Locale.ROOT),
+                java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").replace('đ', 'd'), (long) page * 30);
+        return new Page(rows.size() > 30 ? rows.subList(0, 30) : rows, rows.size() > 30);
     }
 
     private List<String> strings(java.sql.Array array) throws SQLException {

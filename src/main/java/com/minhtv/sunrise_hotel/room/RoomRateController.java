@@ -28,7 +28,7 @@ public class RoomRateController {
 
     @GetMapping
     public Rate get(@PathVariable Long id) {
-        var rates = jdbc.query("select * from room_rates where room_type_id = ?", (r, index) ->
+        var rates = jdbc.query("select day_price,night_price,first_hour,next_hour,early_first,early_next,late_first,late_next,version from room_rates where room_type_id = ?", (r, index) ->
             new Rate(r.getBigDecimal("day_price"), r.getBigDecimal("night_price"),
                 r.getBigDecimal("first_hour"), r.getBigDecimal("next_hour"),
                 r.getBigDecimal("early_first"), r.getBigDecimal("early_next"),

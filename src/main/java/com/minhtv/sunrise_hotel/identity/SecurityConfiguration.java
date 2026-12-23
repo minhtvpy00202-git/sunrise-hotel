@@ -1,6 +1,7 @@
 package com.minhtv.sunrise_hotel.identity;
 
 import org.springframework.context.annotation.Bean;
+import org.springframework.http.HttpMethod;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
@@ -29,17 +30,17 @@ public class SecurityConfiguration {
                 var authentication = context.getAuthentication();
                 if (authentication != null && authentication.isAuthenticated()
                         && !(authentication instanceof org.springframework.security.authentication.AnonymousAuthenticationToken)) {
-                    var enabled = jdbc.queryForList("select enabled from app_users where username = ?",
-                        Boolean.class, authentication.getName());
-                    if (enabled.isEmpty() || !enabled.getFirst()) {
+                    var roles = jdbc.queryForList("""
+                        select r.role_code from app_users u left join app_user_roles r on r.username=u.username
+                        where u.username=? and u.enabled
+                        """, String.class, authentication.getName());
+                    if (roles.isEmpty()) {
                         context.setAuthentication(null);
                         var session = request.getSession(false);
                         if (session != null) session.invalidate();
                     } else {
-                        var authorities = jdbc.queryForList(
-                            "select role_code from app_user_roles where username = ?", String.class,
-                            authentication.getName()).stream().map(role ->
-                                new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role)).toList();
+                        var authorities = roles.stream().filter(java.util.Objects::nonNull).map(role ->
+                            new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + role)).toList();
                         context.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                             authentication.getPrincipal(), authentication.getCredentials(), authorities));
                     }
@@ -51,10 +52,15 @@ public class SecurityConfiguration {
                 .requestMatchers("/api/v1/revenue", "/api/v1/revenue/**").hasAnyRole("RECEPTIONIST", "OWNER")
                 .requestMatchers("/api/v1/warehouse/**").hasAnyRole("WAREHOUSE_KEEPER", "OWNER")
                 .requestMatchers("/api/v1/customers").hasAnyRole("RECEPTIONIST", "MANAGER", "OWNER")
+                .requestMatchers(HttpMethod.GET, "/api/v1/reception/board")
+                    .hasAnyRole("HOUSEKEEPING", "RECEPTIONIST", "MANAGER", "OWNER")
+                .requestMatchers(HttpMethod.PUT, "/api/v1/reception/rooms/{id}/status")
+                    .hasAnyRole("HOUSEKEEPING", "RECEPTIONIST", "MANAGER", "OWNER")
                 .requestMatchers("/api/v1/reception/**").hasAnyRole("RECEPTIONIST", "MANAGER", "OWNER")
                 .requestMatchers("/api/v1/owner/booking-settings", "/api/v1/owner/room-photos/**").hasRole("OWNER")
                 .requestMatchers("/api/v1/accounts", "/api/v1/accounts/**").hasRole("OWNER")
-                .requestMatchers("/api/v1/room-types/**", "/api/v1/floors/**", "/api/v1/rooms/**").hasAnyRole("MANAGER", "OWNER")
+                .requestMatchers("/api/v1/room-types", "/api/v1/room-types/**", "/api/v1/floors", "/api/v1/floors/**",
+                    "/api/v1/rooms", "/api/v1/rooms/**").hasAnyRole("MANAGER", "OWNER")
                 .anyRequest().authenticated())
             .formLogin(form -> form.loginProcessingUrl("/api/v1/session/login")
                 .successHandler((request, response, authentication) -> response.setStatus(204))

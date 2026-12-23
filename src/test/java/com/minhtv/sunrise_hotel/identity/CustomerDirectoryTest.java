@@ -49,7 +49,7 @@ class CustomerDirectoryTest {
             """, room);
         book("Khách đã ở", "0910000002", null);
 
-        var rows = customers.list();
+        var rows = customers.list("", "ALL", "", "", 0, false, 0).rows();
         assertThat(rows).anyMatch(row -> row.accounts().contains("account-only") && row.stays() == 0 && row.bookings() == 0);
         assertThat(rows).anyMatch(row -> row.accounts().contains("future-account") && row.stays() == 0 && row.bookings() == 1);
         assertThat(rows).anyMatch(row -> "Khách chưa ở".equals(row.name()) && row.stays() == 0 && row.accounts().isEmpty());
@@ -61,6 +61,8 @@ class CustomerDirectoryTest {
             assertThat(row.accounts()).containsExactly("booked-account");
             assertThat(row.phones()).containsExactly("0910000002");
         });
+        assertThat(customers.list("khach da o", "BOOKED_STAY", "yes", "VN_ADULT", 3, true, 0).rows())
+            .extracting(CustomerController.Customer::document).containsExactly("123");
         assertThat(rows).noneMatch(row -> row.accounts().contains("staff"));
     }
 

@@ -102,10 +102,25 @@ public class StayController {
     @Transactional(readOnly=true, isolation=Isolation.REPEATABLE_READ)
     public List<Map<String,Object>> groupBills(@PathVariable UUID groupId) {
         var at = Instant.now();
-        return jdbc.queryForList("""
-            select s.room_id from stays s join rooms r on r.id=s.room_id
+        var group = jdbc.queryForList("""
+            select s.id,s.room_id,s.version,s.checked_in,s.expected_out,s.reservation_id,r.number
+            from stays s join rooms r on r.id=s.room_id
             where s.group_id=? and s.checked_out is null order by r.number, r.id
-            """, Long.class, groupId).stream().map(roomId -> details(roomId, active(roomId), at)).toList();
+            """, groupId);
+        if (group.isEmpty()) return List.of();
+        var ids = group.stream().map(stay -> (Long) stay.get("id")).toArray(Long[]::new);
+        var charges = new HashMap<Long,List<Map<String,Object>>>();
+        for (var line : billCharges(ids)) {
+            var stayId = (Long) line.remove("stay_id");
+            charges.computeIfAbsent(stayId, ignored -> new ArrayList<>()).add(line);
+        }
+        var rates = new HashMap<Long,Map<String,Object>>();
+        for (var rate : billRates(ids)) rates.put((Long) rate.get("stay_id"), rate);
+        return group.stream().map(stay -> {
+            var id = (Long) stay.get("id");
+            return details((Long) stay.get("room_id"), (String) stay.get("number"), stay, at,
+                charges.getOrDefault(id, List.of()), rates.get(id));
+        }).toList();
     }
 
     @PostMapping("/stay-groups/{groupId}/checkout")
@@ -148,7 +163,7 @@ public class StayController {
 
     private ResponseStatusException error(String message) { return new ResponseStatusException(HttpStatus.CONFLICT, message); }
     private Map<String,Object> active(Long id) {
-        var list = jdbc.queryForList("select * from stays where room_id=? and checked_out is null", id);
+        var list = jdbc.queryForList("select id,version,checked_in,expected_out,group_id,reservation_id from stays where room_id=? and checked_out is null", id);
         if (list.isEmpty()) throw error("Phòng chưa có lượt check-in");
         return list.getFirst();
     }
@@ -215,19 +230,31 @@ public class StayController {
     }
 
     private Map<String,Object> details(Long roomId, Map<String,Object> stay, Instant at) {
+        var id = (Long) stay.get("id");
+        var number = jdbc.queryForObject("select number from rooms where id=?", String.class, roomId);
+        var charges = billCharges(id);
+        charges.forEach(charge -> charge.remove("stay_id"));
+        return details(roomId, number, stay, at, charges, billRates(id).getFirst());
+    }
+
+    private List<Map<String,Object>> billCharges(Long... ids) {
+        return jdbc.queryForList("""
+            select stay_id, min(id) as id, name, unit, sum(quantity) as quantity, unit_price,
+                sum(round(quantity * unit_price, 0)) as amount
+            from stay_charges where stay_id=any(?)
+            group by stay_id, catalog_id, name, unit, unit_price order by min(id)
+            """, new org.springframework.jdbc.support.SqlArrayValue("bigint", (Object[]) ids));
+    }
+
+    private Map<String,Object> details(Long roomId, String number, Map<String,Object> stay, Instant at,
+            List<Map<String,Object>> charges, Map<String,Object> rate) {
         var result = new LinkedHashMap<String,Object>();
         result.put("roomId", roomId);
-        result.put("roomNumber", jdbc.queryForObject("select number from rooms where id=?", String.class, roomId));
+        result.put("roomNumber", number);
         result.put("id", stay.get("id")); result.put("version", stay.get("version"));
         result.put("checkedIn", stay.get("checked_in")); result.put("expectedOut", stay.get("expected_out"));
-        var charges = jdbc.queryForList("""
-            select min(id) as id, name, unit, sum(quantity) as quantity, unit_price,
-                sum(round(quantity * unit_price, 0)) as amount
-            from stay_charges where stay_id=?
-            group by catalog_id, name, unit, unit_price order by min(id)
-            """, stay.get("id"));
         result.put("charges", charges);
-        var roomCharge = roomCharge(stay, at);
+        var roomCharge = roomCharge(stay, at, rate);
         var services = charges.stream().map(row -> ((BigDecimal)row.get("amount"))).reduce(BigDecimal.ZERO, BigDecimal::add);
         result.put("mode", roomCharge.mode());
         result.put("roomFee", roomCharge.total());
@@ -270,10 +297,10 @@ public class StayController {
                 row.getBoolean("last_room")), reservationId);
     }
 
-    private RentalPricing.Price roomCharge(Map<String,Object> stay, Instant at) {
-        var checkedIn = ((Timestamp)stay.get("checked_in")).toInstant();
-        var rate = jdbc.queryForMap("""
-            select prices.*, coalesce(prices.day_in, config.day_in) as effective_day_in,
+    private List<Map<String,Object>> billRates(Long... ids) {
+        return jdbc.queryForList("""
+            select stays.id as stay_id, prices.first_hour, prices.next_hour, prices.day_price, prices.night_price,
+                   prices.early_first, prices.early_next, prices.late_first, prices.late_next, coalesce(prices.day_in, config.day_in) as effective_day_in,
                    coalesce(prices.day_out, config.day_out) as effective_day_out,
                    coalesce(prices.night_in, config.night_in) as effective_night_in,
                    coalesce(prices.night_out, config.night_out) as effective_night_out
@@ -282,8 +309,12 @@ public class StayController {
                 early_first numeric, early_next numeric, late_first numeric, late_next numeric,
                 day_in time, day_out time, night_in time, night_out time)
             left join booking_settings config on config.id=1 and not jsonb_exists(rate_snapshot, 'day_in')
-            where stays.id=?
-            """, stay.get("id"));
+            where stays.id=any(?)
+            """, new org.springframework.jdbc.support.SqlArrayValue("bigint", (Object[]) ids));
+    }
+
+    private RentalPricing.Price roomCharge(Map<String,Object> stay, Instant at, Map<String,Object> rate) {
+        var checkedIn = ((Timestamp)stay.get("checked_in")).toInstant();
         return RentalPricing.price(rate, checkedIn, at,
             time(rate, "effective_day_in"), time(rate, "effective_day_out"),
             time(rate, "effective_night_in"), time(rate, "effective_night_out"));
@@ -338,7 +369,7 @@ public class StayController {
             }
             return;
         }
-        var items = jdbc.queryForList("select * from sale_catalog where id=? and for_sale for update", input.catalogId());
+        var items = jdbc.queryForList("select name,unit,kind,price from sale_catalog where id=? and for_sale for update", input.catalogId());
         if (items.isEmpty()) throw error("Mặt hàng không còn được bán");
         var item = items.getFirst();
         if (item.get("kind").equals("PRODUCT")) {

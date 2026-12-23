@@ -89,7 +89,8 @@ public class RevenueController {
                 ) charges
                 where s.total is not null and (p.cashier is null or s.checkout_actor=p.cashier)
             ), events as (
-                select * from bills
+                select period, label, checkouts, room, products, services, unclassified, retained, revenue,
+                    checkout_collected, deposits_received, deposits_applied, refunds from bills
                 union all
                 select date_trunc(p.bucket, b.deposit_at at time zone 'Asia/Ho_Chi_Minh')::date,
                     null, 0, 0, 0, 0, 0, 0, 0, 0, b.deposit_paid, 0, 0

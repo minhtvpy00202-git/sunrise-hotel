@@ -134,6 +134,51 @@ public class RoomCatalogController {
     @Transactional(readOnly = true)
     public Page<HotelRoom> rooms(Pageable pageable) { return rooms.findAll(pageable); }
 
+    public record CatalogPage<T>(List<T> content, boolean hasNext) {}
+    public record Option(Long id, String name, boolean active) {}
+    public record Lookups(List<Option> floors, List<Option> types) {}
+    public record RoomRow(long id, String code, String number, long version, boolean active,
+        String cleanliness, String operationalStatus, Option floor, Option roomType) {}
+
+    @GetMapping("/rooms/lookups")
+    @Transactional(readOnly=true)
+    public Lookups lookups() {
+        return new Lookups(jdbc.query("select id,name from floors order by sort_order,name,id",
+                (row, index) -> new Option(row.getLong("id"), row.getString("name"), true)),
+            jdbc.query("select id,name,active from room_types order by name,id",
+                (row, index) -> new Option(row.getLong("id"), row.getString("name"), row.getBoolean("active"))));
+    }
+
+    @GetMapping("/rooms/catalog")
+    @Transactional(readOnly=true)
+    public CatalogPage<RoomRow> catalog(@RequestParam(defaultValue="") String query,
+            @RequestParam(required=false) Long floorId, @RequestParam(required=false) Long typeId,
+            @RequestParam(defaultValue="") String state, @RequestParam(defaultValue="0") @Min(0) int page) {
+        var sql = new StringBuilder("""
+            select r.id,r.code,r.number,r.version,r.active,r.cleanliness,r.operational_status,
+                f.id as floor_id,f.name as floor_name,t.id as type_id,t.name as type_name,t.active as type_active
+            from rooms r join floors f on f.id=r.floor_id join room_types t on t.id=r.room_type_id
+            where strpos(lower(concat_ws(' ',r.number,r.code,t.name)),lower(?))>0
+            """);
+        var args = new java.util.ArrayList<Object>();
+        args.add(query);
+        if (floorId != null) { sql.append(" and r.floor_id=?"); args.add(floorId); }
+        if (typeId != null) { sql.append(" and r.room_type_id=?"); args.add(typeId); }
+        switch (state) {
+            case "INACTIVE" -> sql.append(" and not r.active");
+            case "MAINTENANCE" -> sql.append(" and r.operational_status='MAINTENANCE'");
+            case "CLEAN", "DIRTY" -> { sql.append(" and r.cleanliness=?"); args.add(state); }
+            default -> { }
+        }
+        args.add(Math.max(0L, (long) page * 30));
+        var rows = jdbc.query(sql + " order by f.sort_order,f.name,f.id,r.number,r.id limit 31 offset ?",
+            (r, index) -> new RoomRow(r.getLong("id"), r.getString("code"), r.getString("number"),
+                r.getLong("version"), r.getBoolean("active"), r.getString("cleanliness"), r.getString("operational_status"),
+                new Option(r.getLong("floor_id"), r.getString("floor_name"), true),
+                new Option(r.getLong("type_id"), r.getString("type_name"), r.getBoolean("type_active"))), args.toArray());
+        return new CatalogPage<>(rows.size() > 30 ? rows.subList(0, 30) : rows, rows.size() > 30);
+    }
+
     @GetMapping("/rooms/{id}")
     @Transactional(readOnly = true)
     public HotelRoom room(@PathVariable Long id) {

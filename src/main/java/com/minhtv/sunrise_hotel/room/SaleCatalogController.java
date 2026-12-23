@@ -18,11 +18,24 @@ public class SaleCatalogController {
         @NotNull @DecimalMin("0") @Digits(integer=15,fraction=0) BigDecimal price,
         boolean forSale, @DecimalMin("0") @Digits(integer=9,fraction=3) BigDecimal stock) {}
     @GetMapping("/reception/catalog")
-    public List<Map<String,Object>> sale() {
-        return jdbc.queryForList("select id,name,unit,kind,price,stock from sale_catalog where for_sale order by name,id");
+    public RoomCatalogController.CatalogPage<Map<String,Object>> sale(
+            @RequestParam(defaultValue="") String query, @RequestParam(defaultValue="") String kind,
+            @RequestParam(defaultValue="0") int page) {
+        var rows = jdbc.queryForList("""
+            select id,name,unit,kind,price,stock from sale_catalog where for_sale
+                and kind=coalesce(nullif(?,''),kind)
+                and strpos(translate(regexp_replace(normalize(lower(name), NFD), '[̀-ͯ]', '', 'g'), 'đ', 'd'),?)>0
+            order by name,id limit 31 offset ?
+            """, kind, query, Math.max(0L, (long) page * 30));
+        return new RoomCatalogController.CatalogPage<>(rows.size() > 30 ? rows.subList(0, 30) : rows, rows.size() > 30);
     }
+
     @GetMapping("/warehouse/catalog")
-    public List<Map<String,Object>> all() { return jdbc.queryForList("select * from sale_catalog order by id desc"); }
+    public List<Map<String,Object>> all(@RequestParam(defaultValue="0") int page) {
+        return jdbc.queryForList("""
+            select id,name,unit,kind,price,for_sale,stock from sale_catalog order by id desc limit 30 offset ?
+            """, Math.max(0L, (long) page * 30));
+    }
     @PostMapping("/warehouse/catalog")
     @Transactional
     public void create(@Valid @RequestBody Item item, java.security.Principal actor) {

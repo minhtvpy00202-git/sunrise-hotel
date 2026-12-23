@@ -32,10 +32,12 @@ public class AccountController {
 
     @GetMapping
     public List<Account> accounts(@RequestParam(defaultValue = "0") @Min(0) int page) {
-        return jdbc.query("select username, enabled from app_users order by username limit 50 offset ?",
-            (row, index) -> new Account(row.getString(1), row.getBoolean(2),
-                jdbc.queryForList("select role_code from app_user_roles where username = ? order by role_code",
-                    String.class, row.getString(1))), (long) page * 50);
+        return jdbc.query("""
+            select u.username, u.enabled, array(select role_code from app_user_roles r
+                where r.username=u.username order by role_code) as roles
+            from app_users u order by u.username limit 50 offset ?
+            """, (row, index) -> new Account(row.getString("username"), row.getBoolean("enabled"),
+                List.of((String[]) row.getArray("roles").getArray())), (long) page * 50);
     }
 
     @PostMapping
