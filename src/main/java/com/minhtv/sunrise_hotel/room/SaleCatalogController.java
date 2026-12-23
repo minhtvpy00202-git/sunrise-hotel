@@ -20,14 +20,15 @@ public class SaleCatalogController {
     @GetMapping("/reception/catalog")
     public RoomCatalogController.CatalogPage<Map<String,Object>> sale(
             @RequestParam(defaultValue="") String query, @RequestParam(defaultValue="") String kind,
-            @RequestParam(defaultValue="0") int page) {
+            @RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="30") @Min(1) @Max(200) int size) {
         var rows = jdbc.queryForList("""
             select id,name,unit,kind,price,stock from sale_catalog where for_sale
                 and kind=coalesce(nullif(?,''),kind)
                 and strpos(translate(regexp_replace(normalize(lower(name), NFD), '[̀-ͯ]', '', 'g'), 'đ', 'd'),?)>0
-            order by name,id limit 31 offset ?
-            """, kind, query, Math.max(0L, (long) page * 30));
-        return new RoomCatalogController.CatalogPage<>(rows.size() > 30 ? rows.subList(0, 30) : rows, rows.size() > 30);
+            order by name,id limit ? offset ?
+            """, kind, query, size + 1, Math.max(0L, (long) page * size));
+        return new RoomCatalogController.CatalogPage<>(rows.size() > size ? rows.subList(0, size) : rows, rows.size() > size);
     }
 
     @GetMapping("/warehouse/catalog")

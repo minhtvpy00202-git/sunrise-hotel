@@ -789,3 +789,35 @@ Mục này được ưu tiên khi khác với quy tắc chọn/chuyển gói ở
 - Ưu tiên giá đêm khi lượt ở nằm trọn trong khung đêm. Với lượt nhận và trả cùng ngày ngoài khung đêm, đến đúng 5 giờ tính theo bảng giá giờ, trên 5 giờ và dưới 8 giờ thu một khoản bằng giá một đêm nhưng ghi hình thức thuê giờ, từ đúng 8 giờ thu giá một ngày. So các ngưỡng với thời lượng thực trước khi làm tròn. Lượt sang ngày khác ngoài khung đêm áp dụng quy tắc giá ngày và phụ thu ở mục 26.1.
 - Lễ tân nhập mã phiếu đã xác nhận khi check-in để đối trừ khoản cọc thực nhận. Cọc nhỏ hơn bill thì thu phần còn lại. Cọc bằng bill thì không thu thêm. Nếu còn dư cọc, lễ tân chọn hoàn phần dư hoặc giữ phần dư. Phần giữ lại được cộng vào doanh thu, phần hoàn được ghi trên bill để đối chiếu khoản hoàn thủ công.
 - Với phiếu nhiều phòng, lễ tân chọn số tiền cọc muốn đối trừ trên từng bill khi checkout, có thể để 0 và dành cọc cho phòng trả sau. Số đối trừ tối đa bằng số cọc còn lại hoặc tổng bill phòng, tùy khoản nào thấp hơn. Bill phòng cuối đối trừ phần cọc còn lại đến mức tổng bill rồi xử lý phần dư.
+
+## 33. Thay đổi phiếu đặt phòng trước khi nhận phòng
+
+- Khách đã đăng nhập được đổi phiếu trực tuyến gắn với tài khoản của mình. Lễ tân, quản lý và chủ đổi phiếu tại màn hình quản lý đặt phòng. Khách đặt không đăng nhập liên hệ lễ tân.
+- Chủ cài số giờ tối thiểu trước khi nhận phòng để cho phép đổi, mặc định 24 giờ. Tính theo giờ nhận sớm nhất của phiếu hiện tại, áp dụng cho các vai trò. Chấp nhận tại đúng hạn nếu chưa tới giờ nhận. Phiếu phải đã xác nhận và chưa có phòng nào check-in.
+- Cho phép đổi giờ đến/đi từng phòng, thêm, giảm hoặc thay phòng. Kiểm tra sức chứa khi khách tự đổi và kiểm tra lại lịch khi lưu. Báo giá theo thời gian và phòng mới, cho khách hoặc nhân viên xem tổng cũ và mới trước khi xác nhận.
+- Giữ mã phiếu, lưu người đổi và dữ liệu trước/sau. Áp dụng thay đổi ngay khi xác nhận, cập nhật lịch và giá trong cùng giao dịch. Quy trình duyệt thay đổi lưu trú sau check-in thuộc mục 22.3.
+- Giữ nguyên khoản cọc đã nhận để đối trừ, kể cả khi vượt tổng đặt phòng mới. Nếu còn dư sau đối trừ bill thực tế, hoàn thủ công khi checkout phòng cuối và ghi khoản hoàn trên bill.
+
+## 34. Hồ sơ cá nhân và quản lý nhân viên
+
+- Mọi tài khoản đang hoạt động được xem và tự chỉnh sửa họ tên, số điện thoại, email liên hệ, giới tính, địa chỉ, ngày sinh, trình độ văn hóa và ảnh đại diện. Thông tin cá nhân lưu riêng khỏi thông tin đăng nhập và vai trò. Email liên hệ không dùng làm tên đăng nhập.
+- Góc trên bên phải hiển thị ảnh đại diện và lời chào theo họ tên. Bấm lời chào để mở hồ sơ. Nếu chưa nhập họ tên, hiển thị lời chào chung để tài khoản cũ có thể tiếp tục sử dụng.
+- Chủ khách sạn có danh sách nhân viên theo tài khoản có vai trò nghiệp vụ hoặc vai trò chủ, gồm cả tài khoản đã khóa. Chủ được tạo tài khoản nhân viên, quản lý quyền truy cập, xem và chỉnh sửa hồ sơ nhân viên, bộ phận, chức vụ và ngày vào làm. Nhân viên được xem thông tin công việc của mình.
+- Ảnh hồ sơ chỉ được xem bởi chính tài khoản hoặc chủ khi quản lý hồ sơ nhân viên. Ảnh JPEG hoặc PNG tối đa 5 MB được chuẩn hóa trước khi lưu.
+- Chủ khách sạn quản lý danh mục bộ phận và chức vụ, gồm thêm, đổi tên và xóa mục chưa được dùng. Hồ sơ nhân viên chọn từ danh mục hoặc thêm nhanh bằng nút dấu cộng. Đổi tên danh mục cập nhật tên hiển thị trên các hồ sơ đang dùng mục đó. Dữ liệu bộ phận và chức vụ đã nhập được chuyển thành các mục danh mục khi nâng cấp.
+- Bảng nhân viên hỗ trợ lọc đồng thời theo bộ phận và chức vụ, tìm kiếm không phân biệt dấu theo họ tên, tên tài khoản, mã nhân viên, số điện thoại, email và địa chỉ. Với tối đa 500 nhân viên, trình duyệt tải danh sách khi vào màn hình và lọc, phân trang ngay trong bộ nhớ. Danh sách lớn hơn được lọc và phân trang tại máy chủ.
+- Hệ thống tự cấp mã nhân viên duy nhất dạng NV-000001 khi tài khoản nhận vai trò nhân viên hoặc chủ. Mã hiển thị chỉ đọc, giữ nguyên khi đổi bộ phận, chức vụ hoặc vai trò. Khi nâng cấp, giữ mã đã có và cấp mã cho tài khoản nhân viên còn thiếu.
+
+## 35. Tìm và lọc danh sách trong trình duyệt
+
+- Sơ đồ lễ tân và buồng phòng lọc trên dữ liệu sơ đồ đã tải. Danh mục phòng, danh sách khách hàng, phiếu đặt phòng, tiền cọc và bộ chọn hàng hóa/dịch vụ lọc, phân trang trong trình duyệt nếu danh sách đầy đủ có tối đa 200 dòng.
+- Với danh sách lớn hơn, dùng tìm kiếm, lọc và phân trang ở máy chủ để trả kết quả trên toàn bộ dữ liệu. Kiểm tra phòng trống theo lịch và tổng hợp báo cáo doanh thu theo kỳ tiếp tục chạy ở máy chủ.
+- Ô từ khóa trong Quản lý khách hàng tìm theo họ tên, số điện thoại và số giấy tờ (CCCD hoặc hộ chiếu).
+
+## 36. Giao phòng trước và bổ sung hồ sơ khách sau
+
+- Lễ tân được check-in từng phòng từ phiếu đã xác nhận vào đúng ngày nhận theo giờ Việt Nam, kể cả trước giờ hẹn. Nút check-in của từng phòng chỉ khả dụng khi phòng sạch, đang phục vụ, chưa có khách và khoảng từ hiện tại đến giờ trả dự kiến không trùng đặt phòng khác hoặc giữ chỗ còn hiệu lực. Máy chủ kiểm tra lại trong giao dịch khóa phòng.
+- Check-in từ phiếu ghi nhận giờ nhận thực tế, chuyển phòng sang đang có khách và liên kết phiếu để quyết toán cọc. Giá checkout tính từ thời gian lưu trú thực tế theo mục 32.
+- Check-in từ phiếu không yêu cầu nhập hồ sơ trước khi giao phòng. Check-in từng phòng và check-in đoàn trên sơ đồ có lựa chọn nhập thông tin khách sau. Luồng này giảm thời gian chờ khi nhiều khách nhận phòng cùng lúc.
+- Lễ tân dùng mục Thông tin khách còn thiếu trên sơ đồ để bổ sung hồ sơ theo lượt lưu trú, kể cả khi phòng đã trả. Lưu hồ sơ không thay đổi giờ nhận thực tế hoặc lịch sử thanh toán.
+- Danh sách phiếu tại quầy tách nhóm chưa nhận đủ phòng và đã nhận đủ phòng. Phiếu chỉ vào nhóm đã nhận đủ khi mọi phòng trên phiếu đã có lượt check-in, kể cả các phòng đã checkout.

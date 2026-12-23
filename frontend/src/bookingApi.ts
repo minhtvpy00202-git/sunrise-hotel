@@ -26,7 +26,14 @@ export type RoomOption = { id: number; number: string | null; type: string; desc
 export type Quote = { rooms: RoomOption[]; total: number; deposit: number; depositRequired: boolean; depositMethod: string; capacity: number }
 export type BookingReceipt = { id: number; code: string; guest_name: string; phone: string; guests: number; total: number;
   deposit_due: number; deposit_paid: number; status: string; expires_at: string | null;
-  rooms: { number: string; type: string; starts_at: string; ends_at: string; mode: string; total: number }[] }
+  revision: number; change_arrival: string | null; has_stay: boolean; change_cutoff_hours: number;
+  rooms: { room_id: number; checked_in?: boolean; number: string; type: string; starts_at: string; ends_at: string; mode: string; total: number }[] }
 
 export const hotelDate = (value: string) => new Date(value).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
 export const toInstant = (value: string) => new Date(value + '+07:00').toISOString()
+
+const hotelInputFormat = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit',
+})
+export const toHotelInput = (value: string) => hotelInputFormat.format(new Date(value)).replace(' ', 'T')

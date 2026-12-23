@@ -1,5 +1,6 @@
 package com.minhtv.sunrise_hotel.identity;
 
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,7 +50,7 @@ class CustomerDirectoryTest {
             """, room);
         book("Khách đã ở", "0910000002", null);
 
-        var rows = customers.list("", "ALL", "", "", 0, false, 0).rows();
+        var rows = customers.list("", "ALL", "", "", 0, false, 0, 30).rows();
         assertThat(rows).anyMatch(row -> row.accounts().contains("account-only") && row.stays() == 0 && row.bookings() == 0);
         assertThat(rows).anyMatch(row -> row.accounts().contains("future-account") && row.stays() == 0 && row.bookings() == 1);
         assertThat(rows).anyMatch(row -> "Khách chưa ở".equals(row.name()) && row.stays() == 0 && row.accounts().isEmpty());
@@ -61,8 +62,15 @@ class CustomerDirectoryTest {
             assertThat(row.accounts()).containsExactly("booked-account");
             assertThat(row.phones()).containsExactly("0910000002");
         });
-        assertThat(customers.list("khach da o", "BOOKED_STAY", "yes", "VN_ADULT", 3, true, 0).rows())
+        assertThat(customers.list("khach da o", "BOOKED_STAY", "yes", "VN_ADULT", 3, true, 0, 30).rows())
             .extracting(CustomerController.Customer::document).containsExactly("123");
+        for (var keyword : List.of("0910000002", "123")) {
+            assertThat(customers.list(keyword, "ALL", "", "", 0, false, 0, 30).rows())
+                .extracting(CustomerController.Customer::document).containsExactly("123");
+        }
+        for (var keyword : List.of("booked-account", "Địa chỉ thử", "Khách vãng lai đã check-in", "Nam")) {
+            assertThat(customers.list(keyword, "ALL", "", "", 0, false, 0, 30).rows()).isEmpty();
+        }
         assertThat(rows).noneMatch(row -> row.accounts().contains("staff"));
     }
 

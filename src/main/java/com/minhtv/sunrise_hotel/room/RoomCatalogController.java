@@ -153,7 +153,8 @@ public class RoomCatalogController {
     @Transactional(readOnly=true)
     public CatalogPage<RoomRow> catalog(@RequestParam(defaultValue="") String query,
             @RequestParam(required=false) Long floorId, @RequestParam(required=false) Long typeId,
-            @RequestParam(defaultValue="") String state, @RequestParam(defaultValue="0") @Min(0) int page) {
+            @RequestParam(defaultValue="") String state, @RequestParam(defaultValue="0") @Min(0) int page,
+            @RequestParam(defaultValue="30") @Min(1) @Max(200) int size) {
         var sql = new StringBuilder("""
             select r.id,r.code,r.number,r.version,r.active,r.cleanliness,r.operational_status,
                 f.id as floor_id,f.name as floor_name,t.id as type_id,t.name as type_name,t.active as type_active
@@ -170,13 +171,14 @@ public class RoomCatalogController {
             case "CLEAN", "DIRTY" -> { sql.append(" and r.cleanliness=?"); args.add(state); }
             default -> { }
         }
-        args.add(Math.max(0L, (long) page * 30));
-        var rows = jdbc.query(sql + " order by f.sort_order,f.name,f.id,r.number,r.id limit 31 offset ?",
+        args.add(size + 1);
+        args.add(Math.max(0L, (long) page * size));
+        var rows = jdbc.query(sql + " order by f.sort_order,f.name,f.id,r.number,r.id limit ? offset ?",
             (r, index) -> new RoomRow(r.getLong("id"), r.getString("code"), r.getString("number"),
                 r.getLong("version"), r.getBoolean("active"), r.getString("cleanliness"), r.getString("operational_status"),
                 new Option(r.getLong("floor_id"), r.getString("floor_name"), true),
                 new Option(r.getLong("type_id"), r.getString("type_name"), r.getBoolean("type_active"))), args.toArray());
-        return new CatalogPage<>(rows.size() > 30 ? rows.subList(0, 30) : rows, rows.size() > 30);
+        return new CatalogPage<>(rows.size() > size ? rows.subList(0, size) : rows, rows.size() > size);
     }
 
     @GetMapping("/rooms/{id}")

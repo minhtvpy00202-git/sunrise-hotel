@@ -71,20 +71,20 @@ class BookingCheckoutTest {
         assertThat(jdbc.queryForObject("select customer_username from booking_orders where id=?",
             String.class, booking.get("id"))).isEqualTo(channel.equals("public") ? "hotel-guest" : null);
         bookings.confirmDeposit((Long) booking.get("id"), new BookingController.Deposit(BigDecimal.valueOf(deposit), "TRANSFER"), () -> "tester");
-        assertThat(bookings.recent("0910000000", 0).content()).singleElement()
+        assertThat(bookings.recent("0910000000", 0, 30, null).content()).singleElement()
             .satisfies(order -> assertThat((java.util.List<?>) order.get("rooms")).hasSize(1));
         var depositWindow = LocalDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         var ownerAuth = authenticate("owner", "ROLE_OWNER");
         var otherCashier = authenticate("another", "ROLE_RECEPTIONIST");
         var code = booking.get("code").toString().substring(0, 8).toUpperCase();
-        var depositPage = depositReport.list("Khách", code, "test", depositWindow.minusHours(1), depositWindow.plusHours(1), "AMOUNT", false, 0, ownerAuth).rows();
+        var depositPage = depositReport.list("Khách", code, "test", depositWindow.minusHours(1), depositWindow.plusHours(1), "AMOUNT", false, 0, 30, ownerAuth).rows();
         assertThat(depositPage).hasSize(1);
         var received = depositPage.getFirst();
         assertThat(received.method()).isEqualTo("TRANSFER");
         assertThat(received.actor()).isEqualTo("tester");
         assertMoney(received.amount(), deposit);
         assertThat(bookings.depositBooking(received.id(), ownerAuth).get("code")).isEqualTo(received.code());
-        assertThat(depositReport.list("", "", "", null, null, "TIME", true, 0, otherCashier).rows()).isEmpty();
+        assertThat(depositReport.list("", "", "", null, null, "TIME", true, 0, 30, otherCashier).rows()).isEmpty();
         assertThatThrownBy(() -> bookings.depositBooking(received.id(), otherCashier))
             .isInstanceOf(org.springframework.web.server.ResponseStatusException.class);
 
@@ -128,6 +128,164 @@ class BookingCheckoutTest {
             RevenueController.Breakdown.CASHIER, authenticate("tester", "ROLE_RECEPTIONIST"));
         assertMoney(cashier.rows().stream().filter(row -> row.section().equals("TOTAL")).findFirst().orElseThrow().revenue(), revenue);
 
+    }
+
+    @Test
+    void changesConfirmedBookingAndRefundsRemainingDepositAtCheckout() {
+        jdbc.update("insert into booking_settings values (1,true,'FIXED',500000,0,null,null,null,null,null)");
+        long type = jdbc.queryForObject("insert into room_types(code,name) values ('CHANGE','Phòng thử') returning id", Long.class);
+        long floor = jdbc.queryForObject("insert into floors(code,name) values ('CHANGE','Tầng thử') returning id", Long.class);
+        long first = publishedRoom("CHANGE-A", "101", type, floor);
+        long second = publishedRoom("CHANGE-B", "102", type, floor);
+        jdbc.update("insert into room_rates values (?,1000000,800000,300000,100000,0,0,0,0,0)", type);
+        jdbc.update("insert into app_users values ('change-guest','unused',true)");
+        var customer = authenticate("change-guest", "ROLE_CUSTOMER");
+        var other = authenticate("other-guest", "ROLE_CUSTOMER");
+        var cashier = authenticate("cashier", "ROLE_RECEPTIONIST");
+        var start = Instant.now().plusSeconds(48 * 3600);
+        var original = new BookingController.Interval(start, start.plusSeconds(3600));
+        var selection = new BookingController.Selection(3, List.of(
+            new BookingController.Choice(first, original), new BookingController.Choice(second, original)));
+        var publicRequest = bookingRequest("/public/bookings");
+        var quote = bookings.quote(selection, publicRequest);
+        var booking = bookings.create(new BookingController.CreateBooking(UUID.randomUUID(), selection,
+            "Khách thử", "0910000000", true, quote.total(), quote.deposit()), publicRequest, customer);
+        long id = (Long) booking.get("id");
+        var customerRequest = bookingRequest("/customer/bookings/" + id + "/change");
+        var deskRequest = bookingRequest("/reception/bookings/" + id + "/change");
+        var shortened = new BookingController.Interval(start.plusSeconds(1800), original.endsAt());
+        var draft = new BookingController.ChangeQuote(0L, new BookingController.Selection(2,
+            List.of(new BookingController.Choice(second, shortened))));
+
+        assertThatThrownBy(() -> bookings.changeQuote(id, draft, customerRequest, customer))
+            .hasMessageContaining("Chỉ phiếu đã xác nhận");
+        bookings.confirmDeposit(id, new BookingController.Deposit(BigDecimal.valueOf(500000), "TRANSFER"), cashier);
+        assertThat(bookings.customerBookings(0, 30, customer).content()).hasSize(1);
+        assertThat(bookings.customerBookings(0, 30, other).content()).isEmpty();
+        assertThatThrownBy(() -> bookings.changeQuote(id, draft, customerRequest, other))
+            .hasMessageContaining("404");
+        assertThat(bookings.changeAvailability(id, shortened.startsAt(), shortened.endsAt(), 1, 1, 0, customerRequest, customer)
+            .content()).extracting(BookingController.RoomOption::id).containsExactly(first, second);
+
+        jdbc.update("update booking_settings set change_cutoff_hours=72");
+        assertThatThrownBy(() -> bookings.changeQuote(id, draft, deskRequest, cashier))
+            .hasMessageContaining("qua hạn thay đổi");
+        jdbc.update("update booking_settings set change_cutoff_hours=24");
+        long conflicting = jdbc.queryForObject("""
+            insert into room_reservations(room_id,starts_at,ends_at,status) values (?,?,?,'CONFIRMED') returning id
+            """, Long.class, second, java.sql.Timestamp.from(shortened.startsAt()), java.sql.Timestamp.from(shortened.endsAt()));
+        assertThatThrownBy(() -> bookings.changeQuote(id, draft, deskRequest, cashier))
+            .hasMessageContaining("không còn trống");
+        jdbc.update("delete from room_reservations where id=?", conflicting);
+
+        var newQuote = bookings.changeQuote(id, draft, customerRequest, customer);
+        var change = new BookingController.ChangeBooking(draft, newQuote.total(), List.of(newQuote.total()));
+        var updated = bookings.change(id, change, customerRequest, customer);
+        assertThat(updated.get("code")).isEqualTo(booking.get("code"));
+        assertMoney(updated.get("total"), 300000);
+        assertMoney(updated.get("deposit_paid"), 500000);
+        assertThat(jdbc.queryForList("select room_id from room_reservations where booking_id=?", Long.class, id))
+            .containsExactly(second);
+        assertThat(jdbc.queryForObject("select actor from booking_changes where booking_id=?", String.class, id))
+            .isEqualTo(customer.getName());
+        assertThatThrownBy(() -> bookings.changeQuote(id, draft, deskRequest, cashier))
+            .hasMessageContaining("Phiếu đã được cập nhật");
+
+        var guest = new StayController.Guest("VN_CHILD", "Khách thử", LocalDate.of(2015, 1, 1), null, null, null, "Địa chỉ thử", null);
+        var checkIn = new StayController.CheckIn(original.endsAt(), List.of(guest), 0L, booking.get("code").toString());
+        var stay = stays.checkIn(second, checkIn, cashier);
+        jdbc.update("update stays set checked_in=now()-interval '15 minutes' where id=?", stay.get("id"));
+        assertThatThrownBy(() -> bookings.changeQuote(id, new BookingController.ChangeQuote(1L, selection), deskRequest, cashier))
+            .hasMessageContaining("đã có phòng check-in");
+
+        var bill = stays.details(second);
+        assertThat(bill.get("refundExcessRequired")).isEqualTo(true);
+        var paid = settleWithDeposit(second, 300000, 200000, "REFUND");
+        assertMoney(paid.get("balanceDue"), 0);
+        assertMoney(paid.get("depositRefund"), 200000);
+    }
+
+    @Test
+    void earlyArrivalChecksConflictsAndKeepsActualArrivalWhenGuestDetailsAreAdded() {
+        long type = jdbc.queryForObject("insert into room_types(code,name) values ('ARR','Phòng thử') returning id", Long.class);
+        long floor = jdbc.queryForObject("insert into floors(code,name) values ('ARR','Tầng thử') returning id", Long.class);
+        long room = publishedRoom("ARR-A", "101", type, floor);
+        long tomorrowRoom = publishedRoom("ARR-B", "102", type, floor);
+        long groupA = publishedRoom("ARR-C", "103", type, floor);
+        long groupB = publishedRoom("ARR-D", "104", type, floor);
+        long walkIn = publishedRoom("ARR-E", "105", type, floor);
+        jdbc.update("insert into room_rates values (?,1000000,800000,300000,100000,0,0,0,0,0)", type);
+        var now = Instant.now();
+        var zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        var nextDay = now.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant();
+        var bookedIn = now.plusSeconds(600).isBefore(nextDay) ? now.plusSeconds(600) : nextDay.minusNanos(1000000);
+        var bookedOut = nextDay.plusSeconds(7200);
+        long order = jdbc.queryForObject("""
+            insert into booking_orders(code,request_id,channel,guest_name,phone,guests,total,deposit_due,confirmed_at)
+            values (?,?,'RECEPTION','Khách thử','0910000000',2,600000,0,now()) returning id
+            """, Long.class, UUID.randomUUID(), UUID.randomUUID());
+        long reservation = addReservation(room, order, bookedIn, bookedOut);
+        long tomorrow = addReservation(tomorrowRoom, order, nextDay, bookedOut);
+        long conflict = addReservation(room, null, now.minusSeconds(60), bookedOut);
+        var cashier = authenticate("cashier", "ROLE_RECEPTIONIST");
+        assertThat(stays.bookingArrivals(order)).extracting(StayController.BookedArrival::status)
+            .containsExactly("CONFLICT", "OUTSIDE_DATE");
+        assertThatThrownBy(() -> stays.checkInBookingRoom(order, tomorrow, cashier)).hasMessageContaining("chưa thể check in");
+        assertThatThrownBy(() -> stays.checkInBookingRoom(order, reservation, cashier)).hasMessageContaining("chưa thể check in");
+        jdbc.update("delete from room_reservations where id=?", conflict);
+        jdbc.update("update rooms set cleanliness='DIRTY' where id=?", room);
+        assertThat(stays.bookingArrivals(order).getFirst().status()).isEqualTo("DIRTY");
+        jdbc.update("update rooms set cleanliness='CLEAN' where id=?", room);
+        assertThat(stays.bookingArrivals(order).getFirst().canCheckIn()).isTrue();
+        var before = Instant.now();
+        stays.checkInBookingRoom(order, reservation, cashier);
+        var stay = jdbc.queryForMap("select id,checked_in,guests_pending,guests::text as guests from stays where reservation_id=?", reservation);
+        assertThat(((java.sql.Timestamp) stay.get("checked_in")).toInstant()).isAfterOrEqualTo(before.minusMillis(1));
+        assertThat(stay.get("guests_pending")).isEqualTo(true);
+        assertThat(stay.get("guests")).isEqualTo("[]");
+        assertThat(jdbc.queryForObject("select presence from rooms where id=?", String.class, room)).isEqualTo("OCCUPIED");
+        assertThat(stays.pendingGuests(0)).hasSize(1);
+        assertThat(bookings.recent("0910000000", 0, 30, false).content()).hasSize(1);
+        assertThat(bookings.recent("0910000000", 0, 30, true).content()).isEmpty();
+        jdbc.update("delete from room_reservations where id=?", tomorrow);
+        assertThat(bookings.recent("0910000000", 0, 30, true).content()).hasSize(1);
+        assertThat(bookings.recent("0910000000", 0, 30, false).content()).isEmpty();
+        addReservation(tomorrowRoom, order, nextDay, bookedOut);
+        assertThatThrownBy(() -> stays.checkInBookingRoom(order, reservation, cashier)).hasMessageContaining("chưa thể check in");
+        var guest = new StayController.Guest("VN_CHILD", "Khách thử", LocalDate.of(2015, 1, 1), null, null, null, "Địa chỉ thử", null);
+        stays.completeGuests((Long) stay.get("id"), new StayController.GuestDetails(List.of(guest)));
+        assertThat(stays.pendingGuests(0)).isEmpty();
+        assertThat(jdbc.queryForObject("select checked_in from stays where id=?", java.sql.Timestamp.class, stay.get("id")))
+            .isEqualTo(stay.get("checked_in"));
+
+        stays.checkInGroup(new StayController.GroupCheckIn(now, bookedOut, List.of(
+            new StayController.RoomCheckIn(groupA, 0L, null, null),
+            new StayController.RoomCheckIn(groupB, 0L, null, null)), true), cashier);
+        assertThat(stays.pendingGuests(0)).extracting(row -> row.get("room_id")).containsExactlyInAnyOrder(groupA, groupB);
+        assertThatThrownBy(() -> stays.checkIn(walkIn, new StayController.CheckIn(bookedOut,
+            List.of(), 0L, null), cashier)).hasMessageContaining("Nhập thông tin khách");
+        stays.checkIn(walkIn, new StayController.CheckIn(bookedOut, List.of(), 0L, null, true), cashier);
+        assertThat(stays.pendingGuests(0)).hasSize(3);
+    }
+
+    private long addReservation(long room, Long booking, Instant start, Instant end) {
+        return jdbc.queryForObject("""
+            insert into room_reservations(room_id,booking_id,starts_at,ends_at,status)
+            values (?,?,?,?,'CONFIRMED') returning id
+            """, Long.class, room, booking, java.sql.Timestamp.from(start), java.sql.Timestamp.from(end));
+    }
+
+    private long publishedRoom(String code, String number, long type, long floor) {
+        return jdbc.queryForObject("""
+            insert into rooms(code,number,room_type_id,floor_id,booking_published,booking_capacity)
+            values (?,?,?,?,true,2) returning id
+            """, Long.class, code, number, type, floor);
+    }
+
+    private MockHttpServletRequest bookingRequest(String path) {
+        var request = new MockHttpServletRequest();
+        request.setServletPath("/api/v1" + path);
+        return request;
     }
 
     @Test

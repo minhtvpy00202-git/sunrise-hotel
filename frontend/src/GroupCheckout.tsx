@@ -1,3 +1,4 @@
+import Dropdown from './Dropdown'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import Modal from './Modal'
@@ -136,9 +137,9 @@ export default function GroupCheckout({ groupId, roomId, onClose, onSaved }: {
       <form onSubmit={checkout} className="checkout-payment-form">
         <div className="group-stay-actions">
           <div aria-live="polite"><strong>{money(total)} đồng</strong><br />{selected.length} phòng được chọn</div>
-          <label>Phương thức đã thu tiền<select name="method" disabled={busy}>
+          <label>Phương thức đã thu tiền<Dropdown name="method" disabled={busy}>
             <option value="CASH">Tiền mặt</option><option value="TRANSFER">Chuyển khoản</option>
-          </select></label>
+          </Dropdown></label>
           <button className="primary" disabled={busy || !selected.length}>
             {busy ? 'Đang xử lý…' : 'Xác nhận đã thu tiền và check out'}
           </button>

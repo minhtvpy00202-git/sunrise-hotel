@@ -1,3 +1,4 @@
+import Dropdown from './Dropdown'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import MoneyInput from './MoneyInput'
@@ -15,5 +16,5 @@ export default function WarehouseCatalog() {
       form.reset(); setKind('PRODUCT'); setMessage('Đã nhập danh mục bán hàng.')
     } catch(error) { setMessage((error as Error).message) } finally { setBusy(false) }
   }
-  return <section id="content" className="management-content"><h1>Danh mục kho bán hàng</h1>{message && <p role="status">{message}</p>}<form className="form-card" onSubmit={submit}><label>Tên<input name="name" required maxLength={200}/></label><label>Đơn vị<input name="unit" required maxLength={40}/></label><label>Phân loại<select name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="PRODUCT">Hàng hóa</option><option value="SERVICE">Dịch vụ</option></select></label><label>Giá bán (đồng)<MoneyInput name="price"/></label>{kind === 'PRODUCT' && <label>Số lượng nhập<input name="stock" type="number" min="0" step="0.001" required defaultValue="0"/></label>}<label className="checkbox-label"><input type="checkbox" name="forSale"/>Cho phép lễ tân bán hàng hóa/dịch vụ này</label><button disabled={busy}>Lưu</button></form></section>
+  return <section id="content" className="management-content"><h1>Danh mục kho bán hàng</h1>{message && <p role="status">{message}</p>}<form className="form-card" onSubmit={submit}><label>Tên<input name="name" required maxLength={200}/></label><label>Đơn vị<input name="unit" required maxLength={40}/></label><label>Phân loại<Dropdown name="kind" value={kind} onChange={event => setKind(event.target.value)}><option value="PRODUCT">Hàng hóa</option><option value="SERVICE">Dịch vụ</option></Dropdown></label><label>Giá bán (đồng)<MoneyInput name="price"/></label>{kind === 'PRODUCT' && <label>Số lượng nhập<input name="stock" type="number" min="0" step="0.001" required defaultValue="0"/></label>}<label className="checkbox-label"><input type="checkbox" name="forSale"/>Cho phép lễ tân bán hàng hóa/dịch vụ này</label><button disabled={busy}>Lưu</button></form></section>
 }

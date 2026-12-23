@@ -1,4 +1,5 @@
 import StayForm from './StayForm'
+import PendingGuestDetails from './PendingGuestDetails'
 import GroupCheckIn from './GroupCheckIn'
 import GroupCheckout from './GroupCheckout'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -21,6 +22,7 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
   housekeepingOnly: boolean; cachedRooms: RoomState[] | null; onRoomsLoaded: Dispatch<SetStateAction<RoomState[] | null>>
 }) {
   const [stayAction, setStayAction] = useState<{ room: RoomState; action: string } | null>(null)
+  const [pendingGuests, setPendingGuests] = useState(false)
   const [groupCheckIn, setGroupCheckIn] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -32,7 +34,6 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
   const [showStates, setShowStates] = useState(false)
   const [selected, setSelected] = useState<RoomState | null>(null)
   const [query, setQuery] = useState('')
-  const [term, setTerm] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   function openRoomMenu(entry: RoomState, x: number, y: number, atPointer: boolean) {
@@ -78,15 +79,8 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
     }
   }, [selected, menuPosition, showStates])
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => setTerm(query), 200)
-    return () => window.clearTimeout(timer)
-  }, [query])
-
   const load = useCallback(() => {
-    const params = new URLSearchParams({ query: term })
-    filters.forEach(key => params.set(statusGroups[key], key))
-    const url = '/api/v1/reception/board?' + params
+    const url = '/api/v1/reception/board'
     if (request.current?.url === url) return request.current.pending
     request.current?.controller.abort()
     const controller = new AbortController()
@@ -108,7 +102,7 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
     })
     request.current = { url, pending, controller }
     return pending
-  }, [onRoomsLoaded, filters, term])
+  }, [onRoomsLoaded])
   useEffect(() => {
     mounted.current = true
     void load()
@@ -157,7 +151,12 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
   }
   const groupId = stayAction?.action === 'checkout' ? stayAction.room.stayGroupId : null
   function refreshBoard() { void load() }
-  const visible = cachedRooms ?? []
+  const term = query.toLowerCase()
+  const visible = (cachedRooms ?? []).filter(({ room }) =>
+    `${room.number} ${room.roomType.name} ${room.floor.name}`.toLowerCase().includes(term)
+    && filters.every(key => key === ({
+      presence: room.presence, cleanliness: room.cleanliness, operation: room.operationalStatus,
+    })[statusGroups[key] as 'presence' | 'cleanliness' | 'operation']))
   const floors = [...new Map(visible.map(({ room }) => [room.floor.id, room.floor])).values()].sort(compareFloors)
   return <section id="content" className="management-content reception-board">
     {toast && createPortal(<div className="room-status-toast" role="status">Đã đổi trạng thái thành công</div>, document.body)}
@@ -172,6 +171,7 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
         <label>Tìm phòng<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <div className="reception-actions">
           <button disabled={busy || loading} onClick={refreshBoard}>Tải lại</button>
+          {!housekeepingOnly && <button type="button" onClick={() => setPendingGuests(true)}>Thông tin khách còn thiếu</button>}
           {!housekeepingOnly && <button className="primary" disabled={busy} onClick={() => setGroupCheckIn(true)}>Check in khách đoàn</button>}
         </div>
       </div>
@@ -245,6 +245,7 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
       </>}
       {message && <p role="alert">{message}</p>}
     </div></>, document.body)}
+    {pendingGuests && <PendingGuestDetails onClose={() => setPendingGuests(false)} onSaved={refreshBoard} />}
     {groupCheckIn && <GroupCheckIn onClose={() => setGroupCheckIn(false)} onSaved={count => {
       setGroupCheckIn(false)
       setMessage(`Đã check in ${count} phòng cho khách đoàn.`)

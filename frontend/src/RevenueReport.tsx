@@ -1,3 +1,4 @@
+import Dropdown from './Dropdown'
 import { useEffect, useState } from 'react'
 import DepositReport from './DepositReport'
 import { money, readStayResponse } from './stayApi'
@@ -108,17 +109,17 @@ function RevenueSummary({ owner }: { owner: boolean }) {
       const params = new URLSearchParams({ period, breakdown, ...(period === 'CUSTOM' ? { from, to } : { date }) })
       setQuery(params.toString() + '&refresh=' + Date.now())
     }}>
-      <label>Kỳ báo cáo<select value={period} onChange={event => setPeriod(event.target.value as Period)}>
+      <label>Kỳ báo cáo<Dropdown value={period} onChange={event => setPeriod(event.target.value as Period)}>
         {Object.entries(periods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>
+      </Dropdown></label>
       {period === 'CUSTOM' ? <>
         <label>Từ giờ<input type="datetime-local" required value={from} onChange={event => setFrom(event.target.value)} /></label>
         <label>Đến trước giờ<input type="datetime-local" required value={to} min={from} onChange={event => setTo(event.target.value)} /></label>
       </> : <label>Ngày trong kỳ<input type="date" required value={date} onChange={event => setDate(event.target.value)} /></label>}
-      <label>Chi tiết theo<select value={breakdown} onChange={event => setBreakdown(event.target.value as Breakdown)}>
+      <label>Chi tiết theo<Dropdown value={breakdown} onChange={event => setBreakdown(event.target.value as Breakdown)}>
         {Object.entries(breakdowns).filter(([key]) => owner || key !== 'CASHIER')
           .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select></label>
+      </Dropdown></label>
       <button type="submit" className="primary" disabled={loading}>Xem báo cáo</button>
     </form>
     {loading && <p role="status">Đang tải báo cáo…</p>}

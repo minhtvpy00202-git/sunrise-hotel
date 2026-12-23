@@ -21,6 +21,7 @@ export default function GroupCheckIn({ onClose, onSaved }: {
   const [availability, setAvailability] = useState<Availability | null>(null)
   const [selected, setSelected] = useState<number[]>([])
   const [query, setQuery] = useState('')
+  const [deferGuests, setDeferGuests] = useState(false)
   const [busy, setBusy] = useState<'search' | 'checkin' | null>(null)
   const [error, setError] = useState('')
   const rooms = availability?.rooms ?? []
@@ -63,11 +64,11 @@ export default function GroupCheckIn({ onClose, onSaved }: {
     setBusy('checkin')
     const data = new FormData(event.currentTarget)
     try {
-      await postStay('/stay-groups', { ...interval(), rooms: selectedRooms.map(room => ({
+      await postStay('/stay-groups', { ...interval(), deferGuests, rooms: selectedRooms.map(room => ({
         roomId: room.id,
         version: room.version,
         expectedOut: new Date(String(data.get(`${room.id}-expectedOut`)) + '+07:00').toISOString(),
-        guests: [readGuest(data, `${room.id}-`)],
+        guests: deferGuests ? [] : [readGuest(data, `${room.id}-`)],
       })) })
       onSaved(selectedRooms.length)
     } catch (failure) {
@@ -115,12 +116,16 @@ export default function GroupCheckIn({ onClose, onSaved }: {
             </div>
           </fieldset>
           {availability.canCheckInNow && <div className="group-guest-list">
-            {selectedRooms.length === 0 && rooms.length >= 2 && <p>Chọn ít nhất 2 phòng để nhập thông tin khách lưu trú.</p>}
+            <label className="checkbox-label"><input type="checkbox" checked={deferGuests} disabled={!!busy}
+              onChange={event => setDeferGuests(event.target.checked)} /> Nhập thông tin khách sau</label>
+            {selectedRooms.length === 0 && rooms.length >= 2 && <p>Chọn ít nhất 2 phòng để check in đoàn.</p>}
             {selectedRooms.map(room => <fieldset key={room.id} disabled={!!busy} className="group-guest-fields">
               <legend>Phòng {room.number}</legend>
               <label>Giờ trả phòng<input name={`${room.id}-expectedOut`} type="datetime-local"
                 required defaultValue={expectedOut} min={expectedIn} max={expectedOut} /></label>
-              <StayGuestFields prefix={`${room.id}-`} />
+              <div hidden={deferGuests}><fieldset disabled={deferGuests}><legend>Thông tin khách lưu trú</legend>
+                <StayGuestFields prefix={`${room.id}-`} />
+              </fieldset></div>
             </fieldset>)}
           </div>}
         </div>

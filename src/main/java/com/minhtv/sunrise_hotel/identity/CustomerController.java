@@ -32,8 +32,9 @@ public class CustomerController {
     public Page list(@RequestParam(defaultValue="") String search, @RequestParam(defaultValue="ALL") String group,
             @RequestParam(defaultValue="") String account, @RequestParam(defaultValue="") String kind,
             @RequestParam(defaultValue="0") int sort, @RequestParam(defaultValue="false") boolean descending,
-            @RequestParam(defaultValue="0") int page) {
-        if (sort < 0 || sort >= SORTS.size() || page < 0) {
+            @RequestParam(defaultValue="0") int page,
+            @RequestParam(defaultValue="30") int size) {
+        if (sort < 0 || sort >= SORTS.size() || page < 0 || size < 1 || size > 200) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cột sắp xếp hoặc trang không hợp lệ.");
         }
         var rows = jdbc.query("""
@@ -109,11 +110,14 @@ public class CustomerController {
                 guest->>'gender' as gender, guest->>'document' as document, guest->>'nationality' as nationality,
                 guest->>'address' as address, bookings, stays, walk_in, booked_stay, last_booking, last_check_in
             from filtered
-            where strpos(translate(regexp_replace(normalize(lower(concat_ws(' ', name, phones, accounts, customer_group,
-                guest->>'document', guest->>'address', guest->>'nationality', guest->>'gender')), NFD),
-                '[̀-ͯ]', '', 'g'), 'đ', 'd'), ?) > 0
+            where exists (
+                select 1
+                from unnest(array[coalesce(name, ''), coalesce(guest->>'document', '')]
+                    || coalesce(phones, array[]::text[])) as searchable(value)
+                where strpos(employee_search_normalize(searchable.value), ?) > 0
+            )
             """ + " order by " + "(" + SORTS.get(sort) + ")" + (descending ? " desc" : " asc")
-                + " nulls last, identity limit 31 offset ?", (row, index) -> {
+                + " nulls last, identity limit ? offset ?", (row, index) -> {
                 var lastBooking = row.getTimestamp("last_booking");
                 var lastCheckIn = row.getTimestamp("last_check_in");
                 return new Customer(row.getString("identity"), row.getString("name"),
@@ -123,8 +127,8 @@ public class CustomerController {
                     row.getBoolean("walk_in"), row.getBoolean("booked_stay"),
                     lastBooking == null ? null : lastBooking.toInstant(), lastCheckIn == null ? null : lastCheckIn.toInstant());
             }, group, account, kind, kind, java.text.Normalizer.normalize(search.strip().toLowerCase(java.util.Locale.ROOT),
-                java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").replace('đ', 'd'), (long) page * 30);
-        return new Page(rows.size() > 30 ? rows.subList(0, 30) : rows, rows.size() > 30);
+                java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").replace('đ', 'd'), size + 1, (long) page * size);
+        return new Page(rows.size() > size ? rows.subList(0, size) : rows, rows.size() > size);
     }
 
     private List<String> strings(java.sql.Array array) throws SQLException {

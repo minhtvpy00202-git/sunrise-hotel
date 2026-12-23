@@ -1,10 +1,11 @@
+import Dropdown from './Dropdown'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import MoneyInput from './MoneyInput'
 import { bookingRequest, depositLabel } from './bookingApi'
 
 type Settings = { depositRequired: boolean; depositMethod: string; depositValue: number; depositMin: number;
-  depositMax?: number; dayIn?: string; dayOut?: string; nightIn?: string; nightOut?: string }
+  depositMax?: number; changeCutoffHours: number; dayIn?: string; dayOut?: string; nightIn?: string; nightOut?: string }
 const path = '/owner/booking-settings'
 
 export default function BookingSettings() {
@@ -32,6 +33,7 @@ export default function BookingSettings() {
         depositRequired: values.has('required'), depositMethod: method,
         depositValue: Number(values.get('depositValue') ?? 0), depositMin: Number(values.get('depositMin') ?? 0),
         depositMax: values.get('depositMax') ? Number(values.get('depositMax')) : null,
+        changeCutoffHours: Number(values.get('changeCutoffHours')),
         dayIn: time('dayIn'), dayOut: time('dayOut'), nightIn: time('nightIn'), nightOut: time('nightOut'),
       })
       setMessage('Đã lưu cấu hình đặt phòng.')
@@ -49,9 +51,9 @@ export default function BookingSettings() {
       <fieldset disabled={busy}><legend>Tiền cọc</legend>
         <label className="checkbox-label"><input type="checkbox" name="required" defaultChecked={settings?.depositRequired} />
           Bắt buộc đặt cọc</label>
-        <label>Cách tính cọc<select value={method} onChange={event => setMethod(event.target.value)}>
+        <label>Cách tính cọc<Dropdown value={method} onChange={event => setMethod(event.target.value)}>
           {Object.entries(depositLabel).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select></label>
+        </Dropdown></label>
         {method === 'FIXED' && <label>Số tiền cố định (đồng)<MoneyInput name="depositValue"
           defaultValue={settings?.depositMethod === method ? settings.depositValue : undefined} /></label>}
         {method === 'PERCENT' && <div className="booking-fields">
@@ -63,6 +65,12 @@ export default function BookingSettings() {
           <label>Cọc tối đa (đồng)<MoneyInput name="depositMax" defaultValue={settings?.depositMax}
             optional /></label>
         </div>}
+      </fieldset>
+      <fieldset disabled={busy}><legend>Thay đổi đặt phòng</legend>
+        <label>Số giờ tối thiểu trước giờ nhận phòng
+          <MoneyInput name="changeCutoffHours" defaultValue={settings?.changeCutoffHours ?? 24} min={0} max={8784} />
+        </label>
+        <p>Tính từ giờ nhận sớm nhất trên phiếu. Nhập 0 để cho phép đổi đến trước giờ nhận phòng.</p>
       </fieldset>
       <fieldset disabled={busy}><legend>Khung giờ tính giá (giờ Việt Nam)</legend>
         <p>Để trống cả hai giờ của một gói nếu chưa mở đặt gói đó.</p>

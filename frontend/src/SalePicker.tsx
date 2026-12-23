@@ -1,42 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
+import { foldSearch, useLocalDirectory } from './useLocalDirectory'
 import MoneyInput from './MoneyInput'
 import { money } from './stayApi'
 import type { ChargeDraft, SaleItem } from './stayApi'
 
 const maxQuantity = 999999999.999
 const formatQuantity = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 3 })
-const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd')
-
 export default function SalePicker({ draft, onChange, catalogVersion }: {
   draft: ChargeDraft; onChange: (draft: ChargeDraft) => void; catalogVersion?: number
 }) {
-  const [items, setItems] = useState<SaleItem[]>([])
   const [query, setQuery] = useState('')
-  const [term, setTerm] = useState('')
   const [page, setPage] = useState(0)
-  const [hasNext, setHasNext] = useState(false)
   const [kind, setKind] = useState('')
-  const [message, setMessage] = useState('Đang tải danh mục…')
-  useEffect(() => {
-    const timer = window.setTimeout(() => { setTerm(normalize(query.trim())); setPage(0) }, 200)
-    return () => window.clearTimeout(timer)
-  }, [query])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const params = new URLSearchParams({ query: term, kind, page: String(page) })
-    Promise.resolve().then(async () => {
-      controller.signal.throwIfAborted()
-      const response = await fetch('/api/v1/reception/catalog?' + params, { signal: controller.signal })
-      if (!response.ok) throw new Error('Không tải được danh mục kho.')
-      const result: { content: SaleItem[]; hasNext: boolean } = await response.json()
-      if (controller.signal.aborted) return
-      setItems(result.content)
-      setHasNext(result.hasNext)
-      setMessage('')
-    }).catch(error => { if (!controller.signal.aborted) setMessage(error.message) })
-    return () => controller.abort()
-  }, [catalogVersion, term, kind, page])
+  const term = foldSearch(query.trim())
+  const filter = useCallback((rows: SaleItem[]) => rows.filter(item =>
+    (!kind || item.kind === kind) && foldSearch(item.name).includes(term)), [kind, term])
+  const { rows: items, hasNext, loading, error } = useLocalDirectory(
+    '/api/v1/reception/catalog', new URLSearchParams({ query: term, kind }).toString(), page, catalogVersion ?? 0, filter,
+  )
+  const message = error || (loading ? 'Đang tải danh mục…' : '')
 
   function changeQuantity(item: SaleItem, quantity: string) {
     onChange({ ...draft, [item.id]: { item, quantity, requestId: draft[item.id]?.requestId ?? crypto.randomUUID() } })
@@ -44,7 +26,7 @@ export default function SalePicker({ draft, onChange, catalogVersion }: {
 
   const overStock = Object.values(draft).find(({ item, quantity }) => item.kind === 'PRODUCT' && Number(quantity) > item.stock)
   return <>
-    <label>Tìm hàng hóa, dịch vụ<input type="search" value={query} onChange={event => setQuery(event.target.value)}
+    <label>Tìm hàng hóa, dịch vụ<input type="search" value={query} onChange={event => { setQuery(event.target.value); setPage(0) }}
       placeholder="Nhập tên, ví dụ nước" /></label>
     <div className="sale-kind-badges" aria-label="Lọc hàng hóa và dịch vụ">
       {[['PRODUCT', 'Hàng hóa'], ['SERVICE', 'Dịch vụ']].map(([value, label]) => <button type="button" key={value}

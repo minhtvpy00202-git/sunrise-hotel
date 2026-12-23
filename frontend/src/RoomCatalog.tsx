@@ -1,8 +1,10 @@
+import Dropdown from './Dropdown'
+import { useLocalDirectory } from './useLocalDirectory';
 import RoomPhotoEditor from './RoomPhotoEditor';
 import type { PhotoDraft } from './RoomPhotoEditor';
 import Modal from './Modal';
 import RoomRate, { fields } from './RoomRate';
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 type Floor = {
@@ -71,15 +73,13 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
   const [tab, setTab] = useState("types");
   const [types, setTypes] = useState<Type[]>([]);
   const [floors, setFloors] = useState<Floor[]>([]);
-  const [rooms, setRooms] = useState<Room[]>([]);
   const [editing, setEditing] = useState<Type | null>(null);
   const [editingRoom, setEditingRoom] = useState<Room | null>(null);
   const [editingFloor, setEditingFloor] = useState<Floor | null>(null);
   const [options, setOptions] = useState<{ floors: Option[]; types: Option[] }>({ floors: [], types: [] });
   const lookupCache = useRef<{ revision: number; result: Promise<typeof options> } | null>(null);
   const [page, setPage] = useState(0);
-  const [hasNext, setHasNext] = useState(false);
-  const [term, setTerm] = useState("");
+  const [catalogHasNext, setHasNext] = useState(false);
   const [revision, setRevision] = useState(0);
   const [query, setQuery] = useState("");
   const [floorFilter, setFloorFilter] = useState("");
@@ -97,37 +97,48 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
     setEditorOpen(true);
   }
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [catalogLoading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
-  useEffect(() => {
-    const timer = window.setTimeout(() => { setTerm(query); setPage(0); }, 250);
-    return () => window.clearTimeout(timer);
-  }, [query]);
+  const term = query.toLowerCase();
+  const filterRooms = useCallback((rows: Room[]) => rows.filter(room =>
+    (!floorFilter || String(room.floor.id) === floorFilter)
+    && (!typeFilter || String(room.roomType.id) === typeFilter)
+    && (!stateFilter || (stateFilter === "INACTIVE" ? !room.active : stateFilter === "MAINTENANCE"
+      ? room.operationalStatus === stateFilter : room.cleanliness === stateFilter))
+    && `${room.number} ${room.code} ${room.roomType.name}`.toLowerCase().includes(term)
+  ), [floorFilter, stateFilter, term, typeFilter]);
+  const params = new URLSearchParams({ query, state: stateFilter });
+  if (floorFilter) params.set("floorId", floorFilter);
+  if (typeFilter) params.set("typeId", typeFilter);
+  const { rows: rooms, hasNext: roomsHaveNext, loading: roomsLoading, error: roomsError } =
+    useLocalDirectory(tab === "rooms" ? "/api/v1/rooms/catalog" : null, params.toString(), page, revision, filterRooms);
+  const hasNext = tab === "rooms" ? roomsHaveNext : catalogHasNext;
+  const loading = tab === "rooms" ? roomsLoading : catalogLoading;
 
   useEffect(() => {
+    if (tab !== "rooms") return;
+    let active = true;
+    if (lookupCache.current?.revision !== revision) {
+      const result = read<typeof options>("/api/v1/rooms/lookups");
+      lookupCache.current = { revision, result };
+      void result.catch(() => {
+        if (lookupCache.current?.result === result) lookupCache.current = null;
+      });
+    }
+    lookupCache.current.result.then(lookups => { if (active) setOptions(lookups); })
+      .catch(failure => { if (active) setError(failure.message); });
+    return () => { active = false; };
+  }, [tab, revision]);
+
+  useEffect(() => {
+    if (tab === "rooms") return;
     let active = true;
     setLoading(true);
     async function loadPage() {
-      if (tab === "rooms") {
-        const params = new URLSearchParams({ query: term, state: stateFilter, page: String(page) });
-        if (floorFilter) params.set("floorId", floorFilter);
-        if (typeFilter) params.set("typeId", typeFilter);
-        if (lookupCache.current?.revision !== revision) {
-          const result = read<typeof options>("/api/v1/rooms/lookups");
-          lookupCache.current = { revision, result };
-          void result.catch(() => {
-            if (lookupCache.current?.result === result) lookupCache.current = null;
-          });
-        }
-        const [result, lookups] = await Promise.all([
-          read<Page<Room>>("/api/v1/rooms/catalog?" + params),
-          lookupCache.current.result,
-        ]);
-        if (active) { setRooms(result.content); setOptions(lookups); setHasNext(Boolean(result.hasNext)); }
-      } else if (tab === "floors") {
+      if (tab === "floors") {
         const result = await read<Page<Floor>>(`/api/v1/floors?size=30&page=${page}&sort=sortOrder&sort=id`);
         if (active) { setFloors(result.content); setHasNext(page + 1 < (result.totalPages ?? 0)); }
       } else {
@@ -139,7 +150,7 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
       .catch(error => { if (active) setError(error.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [tab, page, term, floorFilter, typeFilter, stateFilter, revision]);
+  }, [tab, page, revision]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -229,7 +240,6 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
       setBusy(false);
       return;
     }
-    if (editingRoom) setRooms(current => current.filter(room => room.id !== selected.id));
     if (editingFloor) {
       setFloors(current => current.filter(floor => floor.id !== selected.id));
       if (floorFilter === String(selected.id)) setFloorFilter("");
@@ -404,7 +414,7 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                   </label>
                   <label>
                     Tầng
-                    <select
+                    <Dropdown
                       name="floorId"
                       required
                       defaultValue={editingRoom?.floor.id ?? ""}
@@ -417,11 +427,11 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                           {floor.name}
                         </option>
                       ))}
-                    </select>
+                    </Dropdown>
                   </label>
                   <label>
                     Loại phòng
-                    <select
+                    <Dropdown
                       name="roomTypeId"
                       required
                       defaultValue={editingRoom?.roomType.id ?? ""}
@@ -439,21 +449,21 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                             {type.name}
                           </option>
                         ))}
-                    </select>
+                    </Dropdown>
                   </label>
                   <label>
                     Vệ sinh
-                    <select
+                    <Dropdown
                       name="cleanliness"
                       defaultValue={editingRoom?.cleanliness ?? "CLEAN"}
                     >
                       <option value="CLEAN">Sạch</option>
                       <option value="DIRTY">Bẩn</option>
-                    </select>
+                    </Dropdown>
                   </label>
                   <label>
                     Tình trạng phục vụ
-                    <select
+                    <Dropdown
                       name="operationalStatus"
                       defaultValue={
                         editingRoom?.operationalStatus ?? "IN_SERVICE"
@@ -461,7 +471,7 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                     >
                       <option value="IN_SERVICE">Đang phục vụ</option>
                       <option value="MAINTENANCE">Đang sửa chữa</option>
-                    </select>
+                    </Dropdown>
                   </label>
                   <label className="checkbox-label">
                     <input
@@ -572,13 +582,13 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                       <input
                         type="search"
                         value={query}
-                        onChange={(event) => setQuery(event.target.value)}
+                        onChange={(event) => { setQuery(event.target.value); setPage(0); }}
                         placeholder="Số phòng, mã, loại phòng"
                       />
                     </label>
                     <label>
                       Tầng
-                      <select
+                      <Dropdown
                         value={floorFilter}
                         onChange={(event) => { setFloorFilter(event.target.value); setPage(0); }}
                       >
@@ -588,11 +598,11 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                             {floor.name}
                           </option>
                         ))}
-                      </select>
+                      </Dropdown>
                     </label>
                     <label>
                       Loại phòng
-                      <select
+                      <Dropdown
                         value={typeFilter}
                         onChange={(event) => { setTypeFilter(event.target.value); setPage(0); }}
                       >
@@ -602,11 +612,11 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                             {type.name}
                           </option>
                         ))}
-                      </select>
+                      </Dropdown>
                     </label>
                     <label>
                       Tình trạng
-                      <select
+                      <Dropdown
                         value={stateFilter}
                         onChange={(event) => { setStateFilter(event.target.value); setPage(0); }}
                       >
@@ -615,9 +625,11 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                         <option value="DIRTY">Bẩn</option>
                         <option value="MAINTENANCE">Sửa chữa</option>
                         <option value="INACTIVE">Ngừng sử dụng</option>
-                      </select>
+                      </Dropdown>
                     </label>
                   </div>
+                  {roomsError && <p role="alert">{roomsError}</p>}
+                  {roomsLoading && <p role="status">Đang tải danh mục phòng…</p>}
                   <p className="board-help">
                     Chọn phòng để xem và chỉnh sửa thông tin.
                   </p>
@@ -662,19 +674,14 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                               </button>
                             ))}
                           </div>
-                          {floorRooms.length === 0 && (
-                            <p className="board-help">
-                              Không có phòng phù hợp.
-                            </p>
-                          )}
                         </section>
                       );
                     })}
                 </>
               )}
-              {(tab === "types" ? types : tab === "floors" ? floors : rooms)
+              {!loading && !(tab === "rooms" && roomsError) && (tab === "types" ? types : tab === "floors" ? floors : rooms)
                 .length === 0 && (
-                <p>Chưa có dữ liệu. Thêm bằng biểu mẫu bên cạnh.</p>
+                <p>{tab === "rooms" ? "Không có phòng phù hợp." : "Chưa có dữ liệu. Thêm bằng biểu mẫu bên cạnh."}</p>
               )}
             </div>
             {(page > 0 || hasNext) && <div className="deposit-pagination">

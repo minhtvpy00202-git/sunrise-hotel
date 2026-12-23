@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import BookingOrders, { BookingReceiptView } from './BookingOrders'
+import BookingOrders from './BookingOrders'
+import BookingReceiptView from './BookingReceipt'
 import PublicRoomDetails, { roomPhotoUrl } from './PublicRoomDetails'
 import BookingPublication from './BookingPublication'
 import MoneyInput from './MoneyInput'
-import { bookingRequest, depositLabel, modeLabel, toInstant } from './bookingApi'
+import { bookingRequest, depositLabel, modeLabel, toHotelInput, toInstant } from './bookingApi'
 import type { BookingReceipt, Interval, Quote, RoomOption } from './bookingApi'
 import { money } from './stayApi'
 
-type ChosenRoom = { room: RoomOption; interval: Interval }
+type ChosenRoom = { room: Pick<RoomOption, 'id' | 'number' | 'type'>; interval: Interval }
+
+function bookedInterval(room: BookingReceipt['rooms'][number]): Interval {
+  return { startsAt: toHotelInput(room.starts_at), endsAt: toHotelInput(room.ends_at) }
+}
 const empty: Interval = { startsAt: '', endsAt: '' }
 
 function Dates({ value, setValue }: {
@@ -34,17 +39,49 @@ function PriceDetails({ room }: { room: RoomOption }) {
   </div>
 }
 
-export default function BookingDesk({ online = false, onBack }: { online?: boolean; onBack?: () => void }) {
-  const path = online ? '/public/bookings' : '/reception/bookings'
+export default function BookingDesk({ online = false, customer = false, initialOrders = false, onBack, onSignIn }: {
+  online?: boolean; customer?: boolean; initialOrders?: boolean; onBack?: () => void; onSignIn?: () => void
+}) {
+  const [tab, setTab] = useState(initialOrders ? 'orders' : 'create')
+  const [editing, setEditing] = useState<BookingReceipt | null>(null)
+  const [updated, setUpdated] = useState<BookingReceipt | null>(null)
+  const currentTab = online && !customer ? 'create' : tab
+  const tabs = [['create', 'Đặt phòng mới'], ['orders', online ? 'Đặt phòng của tôi' : 'Phiếu đặt phòng']]
+  if (!online) tabs.push(['publication', 'Đăng phòng lên trang khách'])
+
+  return <section id="content" className={online ? 'booking-workspace booking-online' : 'booking-workspace management-content'}>
+    {online && onBack && <button className="text-button" type="button" onClick={onBack}>← Về trang chủ</button>}
+    <h1>{editing ? 'Thay đổi đặt phòng' : 'Đặt phòng'}</h1>
+    {!editing && (!online || customer) && <div className="status-badges" role="group" aria-label="Đặt phòng">
+      {tabs.map(([id, label]) =>
+        <button type="button" key={id} aria-pressed={currentTab === id} onClick={() => setTab(id)}>{label}</button>)}
+    </div>}
+    {online && !customer && onSignIn && <button type="button" onClick={onSignIn}>Đăng nhập để quản lý đặt phòng</button>}
+    {editing ? <BookingForm key={editing.id} online={online} editing={editing}
+      onCancel={() => setEditing(null)} onChanged={result => { setUpdated(result); setEditing(null) }} />
+      : currentTab === 'orders' ? <BookingOrders customer={online} onEdit={setEditing} updated={updated} />
+      : currentTab === 'publication' ? <BookingPublication />
+      : <BookingForm online={online} onOrders={!online || customer ? () => setTab('orders') : undefined} />}
+  </section>
+}
+
+function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
+  online: boolean; editing?: BookingReceipt; onCancel?: () => void;
+  onChanged?: (receipt: BookingReceipt) => void; onOrders?: () => void
+}) {
+  const path = editing ? `/${online ? 'customer' : 'reception'}/bookings/${editing.id}/change`
+    : online ? '/public/bookings' : '/reception/bookings'
+  const onlineCreate = online && !editing
   const [detail, setDetail] = useState<RoomOption | null>(null)
-  const [tab, setTab] = useState('create')
-  const [interval, setInterval] = useState(empty)
+  const [interval, setInterval] = useState(() => editing?.rooms[0] ? bookedInterval(editing.rooms[0]) : empty)
   const [searchedInterval, setSearchedInterval] = useState<Interval | null>(null)
-  const [partyInput, setPartyInput] = useState('1')
+  const [partyInput, setPartyInput] = useState(String(editing?.guests ?? 1))
   const [countInput, setCountInput] = useState('1')
   const guests = Number(partyInput)
   const count = Number(countInput)
-  const [choices, setChoices] = useState<ChosenRoom[]>([])
+  const [choices, setChoices] = useState<ChosenRoom[]>(() => editing?.rooms.map(room => ({
+    room: { id: room.room_id, number: room.number, type: room.type }, interval: bookedInterval(room),
+  })) ?? [])
   const [optionPage, setOptionPage] = useState(0)
   const [hasMoreOptions, setHasMoreOptions] = useState(false)
   const [options, setOptions] = useState<RoomOption[] | null>(null)
@@ -56,9 +93,10 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
   const [message, setMessage] = useState('')
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   useEffect(() => {
+    if (editing) return
     bookingRequest<{ configured: boolean }>('/public/bookings/settings')
       .then(setConfig).catch(error => setMessage(error.message))
-  }, [])
+  }, [editing])
 
   function resetQuote() {
     setQuote(null)
@@ -69,7 +107,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
     setInterval(value)
     setOptions(null)
     setSearchedInterval(null)
-    if (online) {
+    if (onlineCreate) {
       setChoices([])
       resetQuote()
     }
@@ -78,7 +116,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     resetQuote()
-    if (online) setChoices([])
+    if (onlineCreate) setChoices([])
     await loadOptions(0)
   }
 
@@ -86,7 +124,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
     setBusy(true)
     setMessage('')
     try {
-      const params = new URLSearchParams({ ...apiInterval(interval), guests: String(guests), count: String(online ? count : 1), page: String(page) })
+      const params = new URLSearchParams({ ...apiInterval(interval), guests: String(editing ? 1 : guests), count: String(onlineCreate ? count : 1), page: String(page) })
       const result = await bookingRequest<{ content: RoomOption[]; hasNext: boolean }>(path + '/availability?' + params)
       setOptions(result.content)
       setOptionPage(page)
@@ -100,7 +138,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
   }
 
   function selectRoom(room: RoomOption) {
-    if (!searchedInterval || (online && choices.length >= count)) return
+    if (!searchedInterval || choices.length >= 100 || (onlineCreate && choices.length >= count)) return
     setChoices([...choices, { room, interval: searchedInterval }])
     resetQuote()
   }
@@ -111,10 +149,22 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || !choices.length || guests < 1 || guests > 1000 || (online && choices.length !== count)) return
+    if (busy || !choices.length || guests < 1 || guests > 1000 || (onlineCreate && choices.length !== count)) return
     setBusy(true)
     setMessage('')
     try {
+      if (editing) {
+        const draft = { revision: editing.revision, selection: selection() }
+        if ((event.nativeEvent as SubmitEvent).submitter?.id === 'confirm-booking' && quote) {
+          const result = await bookingRequest<BookingReceipt>(path, 'PUT', {
+            draft, expectedTotal: quote.total, expectedRoomTotals: quote.rooms.map(room => room.price.total),
+          })
+          onChanged?.(result)
+        } else {
+          setQuote(await bookingRequest<Quote>(path + '/quote', 'POST', draft))
+        }
+        return
+      }
       if ((event.nativeEvent as SubmitEvent).submitter?.id !== 'confirm-booking' || !quote) {
         setQuote(await bookingRequest<Quote>(path + '/quote', 'POST', selection()))
         return
@@ -125,6 +175,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
         requestDeposit: payDeposit, expectedTotal: quote.total, expectedDeposit: quote.deposit,
       }))
     } catch (error) {
+      if (editing) setQuote(null)
       setMessage((error as Error).message)
     } finally {
       setBusy(false)
@@ -133,37 +184,36 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
 
   if (online && detail) {
     return <PublicRoomDetails key={detail.id} roomId={detail.id} onBack={() => setDetail(null)}
-      selectionDisabled={busy || choices.length >= count || choices.some(choice => choice.room.id === detail.id)}
+      selectionDisabled={busy || choices.length >= 100 || (onlineCreate && choices.length >= count) || choices.some(choice => choice.room.id === detail.id)}
       onSelect={() => { selectRoom(detail); setDetail(null) }} />
   }
 
-  return <section id="content" className={online ? 'booking-workspace booking-online' : 'booking-workspace management-content'}>
-    {online && <button className="text-button" type="button" onClick={onBack}>← Về trang chủ</button>}
-    <h1>Đặt phòng</h1>
-    {!online && <div className="status-badges" role="group" aria-label="Quản lý đặt phòng">
-      {[['create', 'Đặt phòng mới'], ['orders', 'Phiếu đặt phòng'], ['publication', 'Đăng phòng lên trang khách']].map(([id, label]) =>
-        <button type="button" key={id} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
-    </div>}
-    {tab === 'orders' ? <BookingOrders /> : tab === 'publication' ? <BookingPublication /> : <>
+  return <>
+      {editing && <BookingReceiptView receipt={editing} online={online} footer={
+        <button type="button" disabled={busy} onClick={onCancel}>Quay lại phiếu đặt phòng</button>
+      } />}
       {message && <p role="alert">{message}</p>}
-      {receipt ? <div className="booking-panel">
-        <BookingReceiptView receipt={receipt} online={online} />
+      {receipt ? <BookingReceiptView receipt={receipt} online={online} footer={<div className="booking-ticket-actions">
         <button type="button" onClick={() => {
           setReceipt(null); setChoices([]); setOptions(null); setSearchedInterval(null); setPayDeposit(false); resetQuote()
         }}>Đặt phòng khác</button>
-        {!online && <button type="button" onClick={() => setTab('orders')}>Xem phiếu và ghi nhận cọc</button>}
-      </div> : config && (config.configured ? <>
+        {onOrders && <button type="button" onClick={onOrders}>{online ? 'Đặt phòng của tôi' : 'Xem phiếu và ghi nhận cọc'}</button>}
+      </div>} /> : (editing || config) && (editing || config?.configured ? <>
         <form className="booking-panel booking-search" onSubmit={search}>
           <fieldset disabled={busy}>
             <legend>Thời gian lưu trú (giờ Việt Nam)</legend>
             <Dates value={interval} setValue={changeSearch} />
             <div className="booking-fields booking-party">
               <label>Số khách<MoneyInput name="guests" rawValue={partyInput} min={1} max={1000} onValueChange={value => {
-                setPartyInput(value); changeSearch(interval); if (!online) resetQuote()
+                setPartyInput(value); changeSearch(interval); if (!onlineCreate) resetQuote()
               }} /></label>
-              {online && <label>Số phòng<MoneyInput name="count" rawValue={countInput} min={1} max={100} onValueChange={value => {
+              {onlineCreate && <label>Số phòng<MoneyInput name="count" rawValue={countInput} min={1} max={100} onValueChange={value => {
                 setCountInput(value); changeSearch(interval)
               }} /></label>}
+              {editing && choices.length > 0 && <button type="button" disabled={!interval.startsAt || !interval.endsAt}
+                onClick={() => { setChoices(choices.map(choice => ({ ...choice, interval }))); resetQuote() }}>
+                Áp dụng thời gian cho các phòng đã chọn
+              </button>}
               <button className="primary" disabled={busy}>{busy ? 'Đang xử lý…' : 'Tìm phòng'}</button>
             </div>
           </fieldset>
@@ -185,7 +235,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
                   {online && <button type="button" aria-label={`Xem chi tiết phòng ${room.number}`}
                     onClick={() => setDetail(room)}>Xem chi tiết</button>}
                   <button type="button" aria-label={`Chọn phòng ${room.number}`}
-                    disabled={busy || selected || (online && choices.length >= count)} onClick={() => selectRoom(room)}>
+                    disabled={busy || selected || choices.length >= 100 || (onlineCreate && choices.length >= count)} onClick={() => selectRoom(room)}>
                     {selected ? 'Đã chọn' : 'Chọn phòng'}
                   </button>
                 </div>
@@ -198,7 +248,7 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
           </div>}
           {!!choices.length && <form className="booking-panel booking-cart" onSubmit={submit}>
             <fieldset disabled={busy}>
-              <legend>Phòng đã chọn ({choices.length}{online ? `/${count}` : ''})</legend>
+              <legend>Phòng đã chọn ({choices.length}{onlineCreate ? `/${count}` : ''})</legend>
               {choices.map((choice, index) => {
                 const currentPrice = quote?.rooms.find(room => room.id === choice.room.id)
                 return <article className="booking-choice" key={choice.room.id}>
@@ -208,16 +258,23 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
                       Bỏ phòng
                     </button>
                   </div>
-                  {!online && <Dates value={choice.interval} setValue={next => {
+                  {!onlineCreate && <Dates value={choice.interval} setValue={next => {
                     setChoices(choices.map((entry, at) => at === index ? { ...entry, interval: next } : entry))
                     resetQuote()
                   }} />}
                   {currentPrice && <PriceDetails room={currentPrice} />}
                 </article>
               })}
-              {!quote && <button type="submit" disabled={online && choices.length !== count}>Kiểm tra lịch và tính giá</button>}
+              {!quote && <button type="submit" disabled={onlineCreate && choices.length !== count}>Kiểm tra lịch và tính giá</button>}
               {quote && <div className="booking-quote">
                 <p><strong>Tổng tiền phòng {money(quote.total)} đồng</strong></p>
+                {editing ? <>
+                  <p>Tổng trước khi đổi {money(editing.total)} đồng · Đã nhận cọc {money(editing.deposit_paid)} đồng</p>
+                  {editing.deposit_paid > quote.total
+                    ? <p>Cọc dư dự kiến {money(editing.deposit_paid - quote.total)} đồng, hoàn theo bill thực tế khi trả phòng.</p>
+                    : <p>Còn phải trả dự kiến {money(quote.total - editing.deposit_paid)} đồng.</p>}
+                  <button id="confirm-booking" className="primary" type="submit">Xác nhận thay đổi</button>
+                </> : <>
                 <p>{quote.depositRequired ? 'Cọc bắt buộc' : 'Cọc tùy chọn'} {money(quote.deposit)} đồng · {depositLabel[quote.depositMethod]}</p>
                 {!quote.depositRequired && quote.deposit > 0 && <label className="checkbox-label">
                   <input type="checkbox" checked={payDeposit} onChange={event => setPayDeposit(event.target.checked)} />Đặt cọc
@@ -230,11 +287,11 @@ export default function BookingDesk({ online = false, onBack }: { online?: boole
                   <button type="submit" formNoValidate>Cập nhật báo giá</button>
                   <button id="confirm-booking" className="primary" type="submit">Xác nhận đặt phòng</button>
                 </div>
+                </>}
               </div>}
             </fieldset>
           </form>}
         </div>
       </> : <p>{online ? 'Khách sạn chưa mở đặt phòng trực tuyến.' : 'Chủ khách sạn cần lưu cấu hình đặt phòng trước.'}</p>)}
-    </>}
-  </section>
+  </>
 }

@@ -6,7 +6,7 @@ export type Bill = {
   mode?: 'HOUR' | 'NIGHT' | 'DAY'
   roomParts?: { label: string; date: string; unitPrice: number; quantity: number }[]
   depositRemaining?: number; lastDepositRoom?: boolean; depositApplied?: number; depositExcess?: number; balanceDue?: number
-  depositRefund?: number; depositRetained?: number; revenue?: number
+  refundExcessRequired?: boolean; depositRefund?: number; depositRetained?: number; revenue?: number
   paid?: boolean; paymentMethod?: string; checkoutActor?: string; groupPaymentId?: string
   version: number; roomFee: number; total: number
   charges: { id: number; name: string; quantity: number; unit: string; unit_price: number; amount?: number }[]

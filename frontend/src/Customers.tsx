@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import Dropdown from './Dropdown'
+import { useCallback, useState } from 'react'
 import { hotelDate } from './bookingApi'
-import { readStayResponse } from './stayApi'
+import { foldSearch, useLocalDirectory } from './useLocalDirectory'
 
 type Customer = {
   id: string; name: string | null; phones: string[]; accounts: string[]
@@ -55,60 +56,47 @@ function displayCell(label: string, value: string | number | null) {
 }
 
 export default function Customers() {
-  const [customers, setCustomers] = useState<Customer[]>([])
   const [search, setSearch] = useState('')
-  const [term, setTerm] = useState('')
-  const [hasNext, setHasNext] = useState(false)
   const [group, setGroup] = useState<Group>('ALL')
   const [account, setAccount] = useState('')
   const [kind, setKind] = useState('')
   const [order, setOrder] = useState({ column: 0, descending: false })
   const [page, setPage] = useState(0)
   const [revision, setRevision] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => { setTerm(search); setPage(0) }, 250)
-    return () => window.clearTimeout(timer)
-  }, [search])
-
-  useEffect(() => {
-    const params = new URLSearchParams({ search: term, group, account, kind, sort: String(order.column),
-      descending: String(order.descending), page: String(page) })
-    const controller = new AbortController()
-    setLoading(true)
-    setError('')
-    Promise.resolve().then(() => {
-      controller.signal.throwIfAborted()
-      return fetch('/api/v1/customers?' + params, { signal: controller.signal, cache: 'no-store' })
-    })
-      .then(response => readStayResponse(response, 'Không tải được danh sách khách hàng.'))
-      .then(response => response.json())
-      .then((result: { rows: Customer[]; hasNext: boolean }) => {
-        if (!controller.signal.aborted) { setCustomers(result.rows); setHasNext(result.hasNext) }
-      })
-      .catch(error => { if (!controller.signal.aborted) setError(error.message) })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => controller.abort()
-  }, [revision, term, group, account, kind, order, page])
+  const term = foldSearch(search.trim())
+  const filter = useCallback((rows: Customer[]) => rows.filter(customer =>
+    (group === 'ALL' || guestGroups(customer).includes(group))
+    && (!account || (account === 'yes') === (customer.accounts.length > 0))
+    && (!kind || (kind === 'UNKNOWN' ? customer.kind === null : customer.kind === kind))
+    && [customer.name, ...customer.phones, customer.document].some(value => foldSearch(value ?? '').includes(term))
+  ).sort((a, b) => {
+    const key = columns[order.column][1]
+    const left = key(a), right = key(b)
+    if (left === null || right === null) return Number(left === null) - Number(right === null)
+    const comparison = typeof left === 'number' && typeof right === 'number'
+      ? left - right : String(left).localeCompare(String(right), 'vi')
+    return order.descending ? -comparison : comparison
+  }), [account, group, kind, order, term])
+  const params = new URLSearchParams({ search, group, account, kind, sort: String(order.column), descending: String(order.descending) })
+  const { rows: customers, hasNext, loading, error } = useLocalDirectory('/api/v1/customers', params.toString(), page, revision, filter)
 
   return <section id="content" className="management-content customer-directory">
     <h1>Quản lý khách hàng</h1>
     <div className="revenue-filters">
       <label className="customer-search">Tìm khách hàng<input type="search" value={search} onChange={event => {
         setSearch(event.target.value)
-      }} placeholder="Tên, điện thoại, giấy tờ hoặc tài khoản" /></label>
-      <label>Nhóm khách<select value={group} onChange={event => { setGroup(event.target.value as Group); setPage(0) }}>
+        setPage(0)
+      }} placeholder="Họ tên, điện thoại, số giấy tờ" /></label>
+      <label>Nhóm khách<Dropdown value={group} onChange={event => { setGroup(event.target.value as Group); setPage(0) }}>
         {Object.entries(customerGroups).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select></label>
-      <label>Tài khoản<select value={account} onChange={event => { setAccount(event.target.value); setPage(0) }}>
+      </Dropdown></label>
+      <label>Tài khoản<Dropdown value={account} onChange={event => { setAccount(event.target.value); setPage(0) }}>
         <option value="">Tất cả</option><option value="yes">Có tài khoản</option><option value="no">Chưa có tài khoản liên kết</option>
-      </select></label>
-      <label>Loại khách<select value={kind} onChange={event => { setKind(event.target.value); setPage(0) }}>
+      </Dropdown></label>
+      <label>Loại khách<Dropdown value={kind} onChange={event => { setKind(event.target.value); setPage(0) }}>
         <option value="">Tất cả</option><option value="UNKNOWN">Chưa có thông tin</option>
         {Object.entries(guestKinds).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select></label>
+      </Dropdown></label>
       <button type="button" disabled={loading} onClick={() => { setPage(0); setRevision(value => value + 1) }}>Tải lại</button>
     </div>
     {loading && customers.length === 0 && <p role="status">Đang tải danh sách khách hàng…</p>}

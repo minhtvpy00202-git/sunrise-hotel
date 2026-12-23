@@ -1,23 +1,24 @@
+import Dropdown from './Dropdown'
 import { useState } from 'react'
 
 export default function StayGuestFields({ prefix = '' }: { prefix?: string }) {
   const [kind, setKind] = useState('VN_ADULT')
   return <>
-    <label>Loại khách<select name={prefix + 'kind'} value={kind} onChange={event => setKind(event.target.value)}>
+    <label>Loại khách<Dropdown name={prefix + 'kind'} value={kind} onChange={event => setKind(event.target.value)}>
       <option value="VN_ADULT">Người lớn Việt Nam</option>
       <option value="VN_CHILD">Trẻ em Việt Nam</option>
       <option value="FOREIGN_ADULT">Người lớn nước ngoài</option>
       <option value="FOREIGN_CHILD">Trẻ em nước ngoài</option>
-    </select></label>
+    </Dropdown></label>
     <label>Họ tên<input name={prefix + 'name'} required maxLength={200} /></label>
     <label>Điện thoại (không bắt buộc)<input type="tel" name={prefix + 'phone'} maxLength={40} /></label>
     <label>Ngày sinh<input name={prefix + 'birthDate'} type="date" required /></label>
     {kind !== 'VN_CHILD' && <>
-      <label>Giới tính<select name={prefix + 'gender'} defaultValue="" required>
+      <label>Giới tính<Dropdown name={prefix + 'gender'} defaultValue="" required>
         <option value="" disabled>Chọn giới tính</option>
         <option value="Nam">Nam</option>
         <option value="Nữ">Nữ</option>
-      </select></label>
+      </Dropdown></label>
       <label>{kind.startsWith('FOREIGN') ? 'Hộ chiếu' : 'CCCD'}<input name={prefix + 'document'} required /></label>
     </>}
     {kind.startsWith('FOREIGN')

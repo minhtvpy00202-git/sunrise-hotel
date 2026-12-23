@@ -1,13 +1,7 @@
 package com.minhtv.sunrise_hotel.room;
 
-import java.awt.Color;
-import java.awt.RenderingHints;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.util.*;
-import javax.imageio.ImageIO;
-import javax.imageio.stream.MemoryCacheImageInputStream;
+import com.minhtv.sunrise_hotel.media.ImageUpload;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -51,7 +45,7 @@ class RoomPhotos {
             Long id = order.get(position);
             if (id == null) {
                 jdbc.update("insert into room_images(room_id,position,content) values (?,?,?)",
-                    roomId, position, normalize(uploads.get(file++)));
+                    roomId, position, ImageUpload.normalize(uploads.get(file++), 1600));
             } else {
                 jdbc.update("update room_images set position=? where id=?", position, id);
             }
@@ -64,49 +58,6 @@ class RoomPhotos {
             join room_types t on t.id=r.room_type_id where image.room_id=? and image.id=?
             """ + (online ? " and " + PUBLIC_ROOM : "");
         return jdbc.query(sql, (row, i) -> row.getBytes(1), roomId, photoId).stream().findFirst();
-    }
-
-    private byte[] normalize(MultipartFile upload) {
-        if (upload.isEmpty() || upload.getSize() > 5 * 1024 * 1024) {
-            throw bad("Mỗi ảnh phải có dung lượng từ 1 byte đến 5 MB.");
-        }
-        try (var stream = upload.getInputStream(); var image = new MemoryCacheImageInputStream(stream)) {
-            var readers = ImageIO.getImageReaders(image);
-            if (!readers.hasNext()) throw bad("Chỉ hỗ trợ ảnh JPEG và PNG.");
-            var reader = readers.next();
-            try {
-                if (!Set.of("jpeg", "png").contains(reader.getFormatName().toLowerCase(Locale.ROOT))) {
-                    throw bad("Chỉ hỗ trợ ảnh JPEG và PNG.");
-                }
-                reader.setInput(image, true, true);
-                int width = reader.getWidth(0);
-                int height = reader.getHeight(0);
-                if (width < 1 || height < 1 || (long)width * height > 30_000_000L) {
-                    throw bad("Kích thước ảnh vượt giới hạn 30 megapixel.");
-                }
-                var params = reader.getDefaultReadParam();
-                int subsample = Math.max(1, Math.max(width, height) / 1600);
-                params.setSourceSubsampling(subsample, subsample, 0, 0);
-                var source = reader.read(0, params);
-                double scale = Math.min(1, 1600.0 / Math.max(source.getWidth(), source.getHeight()));
-                var rendered = new BufferedImage(Math.max(1, (int)Math.round(source.getWidth() * scale)),
-                    Math.max(1, (int)Math.round(source.getHeight() * scale)), BufferedImage.TYPE_INT_RGB);
-                var graphics = rendered.createGraphics();
-                try {
-                    graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                    graphics.drawImage(source, 0, 0, rendered.getWidth(), rendered.getHeight(), Color.WHITE, null);
-                } finally {
-                    graphics.dispose();
-                }
-                var output = new ByteArrayOutputStream();
-                ImageIO.write(rendered, "jpeg", output);
-                return output.toByteArray();
-            } finally {
-                reader.dispose();
-            }
-        } catch (IOException | IllegalArgumentException failure) {
-            throw bad("Không đọc được ảnh. Hãy chọn tệp JPEG hoặc PNG hợp lệ.");
-        }
     }
 
     private ResponseStatusException bad(String message) {

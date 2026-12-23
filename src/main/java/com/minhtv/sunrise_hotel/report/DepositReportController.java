@@ -38,9 +38,9 @@ public class DepositReportController {
             @RequestParam(required=false) LocalDateTime to,
             @RequestParam(defaultValue="TIME") String sort,
             @RequestParam(defaultValue="true") boolean descending,
-            @RequestParam(defaultValue="0") long page, Authentication actor) {
+            @RequestParam(defaultValue="0") long page, @RequestParam(defaultValue="30") int size, Authentication actor) {
         var order = SORTS.get(sort);
-        if (order == null || page < 0 || page > Integer.MAX_VALUE) {
+        if (order == null || page < 0 || page > Integer.MAX_VALUE || size < 1 || size > 200) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cột sắp xếp hoặc trang không hợp lệ.");
         }
         if (from != null && to != null && !from.isBefore(to)) {
@@ -67,14 +67,15 @@ public class DepositReportController {
             filters.append(" and deposit_at<?");
             parameters.add(Timestamp.from(to.atZone(HOTEL_ZONE).toInstant()));
         }
-        parameters.add(page * 30);
+        parameters.add(size + 1);
+        parameters.add(page * size);
         var rows = jdbc.query("""
             select id,code,guest_name,deposit_paid,deposit_at,deposit_payment_method,deposit_actor
             """ + filters + " order by " + order + (descending ? " desc" : " asc")
-                + " nulls last, id desc limit 31 offset ?",
+                + " nulls last, id desc limit ? offset ?",
             (row, index) -> new DepositRow(row.getLong("id"), row.getObject("code", UUID.class),
                 row.getString("guest_name"), row.getBigDecimal("deposit_paid"), row.getTimestamp("deposit_at").toInstant(),
                 row.getString("deposit_payment_method"), row.getString("deposit_actor")), parameters.toArray());
-        return new Page(rows.size() > 30 ? rows.subList(0, 30) : rows, rows.size() > 30);
+        return new Page(rows.size() > size ? rows.subList(0, size) : rows, rows.size() > size);
     }
 }

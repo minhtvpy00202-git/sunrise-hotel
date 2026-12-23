@@ -20,6 +20,8 @@ import org.springframework.web.server.ResponseStatusException;
 public class StayController {
     private static final String ROOM_STAY = "/rooms/{roomId}/stay";
     private static final ZoneId HOTEL_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private final tools.jackson.databind.json.JsonMapper guestJsonMapper =
+        tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build();
     private final JdbcTemplate jdbc;
     private final HotelRoomRepository rooms;
     public StayController(JdbcTemplate jdbc, HotelRoomRepository rooms) { this.jdbc = jdbc; this.rooms = rooms; }
@@ -27,7 +29,16 @@ public class StayController {
         @NotNull LocalDate birthDate, String gender, String document, String nationality, String address,
         @Size(max=40) String phone) {}
     public record CheckIn(@NotNull Instant expectedOut,
-        @NotEmpty List<@NotNull @Valid Guest> guests, @NotNull Long version, @Pattern(regexp="(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?") String bookingCode) {}
+        @Size(max=100) List<@NotNull @Valid Guest> guests, @NotNull Long version,
+        @Pattern(regexp="(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?") String bookingCode,
+        Boolean deferGuests) {
+        public CheckIn(Instant expectedOut, List<Guest> guests, Long version, String bookingCode) {
+            this(expectedOut, guests, version, bookingCode, false);
+        }
+    }
+    public record GuestDetails(@NotEmpty @Size(max=100) List<@NotNull @Valid Guest> guests) {}
+    public record BookedArrival(long reservationId, String number, Instant startsAt, Instant endsAt,
+        boolean canCheckIn, String status) {}
     public record Charge(Long catalogId, @NotBlank @Size(max=200) String name, @NotBlank @Size(max=40) String unit,
         @NotNull @DecimalMin("0.001") @Digits(integer=9,fraction=3) BigDecimal quantity,
         @NotNull @DecimalMin("0") @Digits(integer=15,fraction=0) BigDecimal unitPrice,
@@ -40,9 +51,13 @@ public class StayController {
         @Pattern(regexp="REFUND|KEEP") String depositDecision) {}
 
     public record RoomCheckIn(@NotNull Long roomId, @NotNull Long version, Instant expectedOut,
-        @NotEmpty List<@NotNull @Valid Guest> guests) {}
+        @Size(max=100) List<@NotNull @Valid Guest> guests) {}
     public record GroupCheckIn(@NotNull Instant expectedIn, @NotNull Instant expectedOut,
-        @NotNull @Size(min=2) List<@NotNull @Valid RoomCheckIn> rooms) {}
+        @NotNull @Size(min=2, max=100) List<@NotNull @Valid RoomCheckIn> rooms, Boolean deferGuests) {
+        public GroupCheckIn(Instant expectedIn, Instant expectedOut, List<RoomCheckIn> rooms) {
+            this(expectedIn, expectedOut, rooms, false);
+        }
+    }
     public record AvailableRoom(Long id, String number, Long version, String floor, String roomType, String cleanliness) {}
     public record GroupAvailability(boolean canCheckInNow, List<AvailableRoom> rooms) {}
     public record RoomCheckout(@NotNull Long roomId, @NotNull Long stayId,
@@ -90,7 +105,7 @@ public class StayController {
             try {
                 var roomEnd = entry.expectedOut() == null ? input.expectedOut() : entry.expectedOut();
                 if (roomEnd.isAfter(input.expectedOut())) throw error("Giờ trả phòng vượt khoảng đã tra.");
-                openStay(room, new CheckIn(roomEnd, entry.guests(), entry.version(), null),
+                openStay(room, new CheckIn(roomEnd, entry.guests(), entry.version(), null, input.deferGuests()),
                     actor, groupId, input.expectedIn(), input.expectedOut());
             } catch (ResponseStatusException e) {
                 throw error("Phòng " + room.number + ": " + e.getReason());
@@ -174,6 +189,87 @@ public class StayController {
         return details(roomId);
     }
 
+    @GetMapping("/bookings/{bookingId}/arrivals")
+    @Transactional(readOnly=true)
+    public List<BookedArrival> bookingArrivals(@PathVariable long bookingId) {
+        if (!Boolean.TRUE.equals(jdbc.queryForObject("select exists(select 1 from booking_orders where id=?)",
+                Boolean.class, bookingId))) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu đặt phòng.");
+        return arrivalRows(bookingId, null).stream().map(row -> new BookedArrival(
+            (Long) row.get("id"), (String) row.get("number"), ((Timestamp) row.get("starts_at")).toInstant(),
+            ((Timestamp) row.get("ends_at")).toInstant(), "READY".equals(row.get("status")),
+            (String) row.get("status"))).toList();
+    }
+
+    @PostMapping("/bookings/{bookingId}/arrivals/{reservationId}")
+    @Transactional
+    public void checkInBookingRoom(@PathVariable long bookingId, @PathVariable long reservationId,
+            java.security.Principal actor) {
+        var ids = jdbc.queryForList("select room_id from room_reservations where booking_id=? and id=?",
+            Long.class, bookingId, reservationId);
+        if (ids.isEmpty() || ids.getFirst() == null) throw error("Phòng đặt không còn trên phiếu.");
+        var room = lock(ids.getFirst());
+        var entries = arrivalRows(bookingId, reservationId);
+        if (entries.isEmpty() || !"READY".equals(entries.getFirst().get("status"))) {
+            throw error("Phòng hiện chưa thể check in. Hãy kiểm tra lại danh sách.");
+        }
+        var entry = entries.getFirst();
+        openStay(room, new CheckIn(((Timestamp) entry.get("ends_at")).toInstant(), List.of(), room.version,
+            entry.get("code").toString(), true), actor, null, null, ((Timestamp) entry.get("ends_at")).toInstant());
+    }
+
+    private List<Map<String,Object>> arrivalRows(long bookingId, Long reservationId) {
+        var overlap = BookingController.HAS_RESERVATION
+            .replace("reservation.room_id=r.id", "reservation.room_id=r.id and reservation.id<>rr.id")
+            .replace("reservation.starts_at < ?", "reservation.starts_at < rr.ends_at")
+            .replace("reservation.ends_at > ?", "reservation.ends_at > statement_timestamp()");
+        return jdbc.queryForList("""
+            select rr.id,r.number,rr.starts_at,rr.ends_at,b.code,
+                case when used.id is not null then 'CHECKED_IN'
+                    when rr.status<>'CONFIRMED' or b.confirmed_at is null then 'UNCONFIRMED'
+                    when (rr.starts_at at time zone 'Asia/Ho_Chi_Minh')::date
+                        <> (statement_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date
+                        or rr.ends_at<=statement_timestamp() then 'OUTSIDE_DATE'
+                    when not r.active or not t.active or r.operational_status<>'IN_SERVICE' then 'UNAVAILABLE'
+                    when r.presence<>'VACANT' or exists(select 1 from stays active_stay
+                        where active_stay.room_id=r.id and active_stay.checked_out is null) then 'OCCUPIED'
+                    when r.cleanliness<>'CLEAN' then 'DIRTY'
+                    when
+            """ + overlap + """
+                then 'CONFLICT' else 'READY' end as status
+            from room_reservations rr join booking_orders b on b.id=rr.booking_id
+                join rooms r on r.id=rr.room_id join room_types t on t.id=r.room_type_id
+                left join stays used on used.reservation_id=rr.id
+            where rr.booking_id=?
+            """ + (reservationId == null ? " order by rr.id" : " and rr.id=?"),
+            reservationId == null ? new Object[]{bookingId} : new Object[]{bookingId, reservationId});
+    }
+
+    @GetMapping("/pending-guest-details")
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> pendingGuests(@RequestParam(defaultValue="0") @Min(0) int offset) {
+        return jdbc.queryForList("""
+            select s.id as stay_id,s.room_id,s.checked_in,s.checked_out,r.number,b.code as booking_code,b.guest_name
+            from stays s left join rooms r on r.id=s.room_id
+                left join room_reservations rr on rr.id=s.reservation_id left join booking_orders b on b.id=rr.booking_id
+            where s.guests_pending order by s.checked_in desc,s.id desc limit 51 offset ?
+            """, offset);
+    }
+
+    @PostMapping("/pending-guest-details/{stayId}")
+    @Transactional
+    public void completeGuests(@PathVariable long stayId, @Valid @RequestBody GuestDetails input) {
+        validateGuests(input.guests());
+        jdbc.queryForList("""
+            select r.id from rooms r join stays s on s.room_id=r.id
+            where s.id=? and s.guests_pending for update of r
+            """, Long.class, stayId);
+        int changed = jdbc.update("""
+            update stays set guests=cast(? as jsonb),guests_pending=false,version=version+1
+            where id=? and guests_pending
+            """, guestJson(input.guests()), stayId);
+        if (changed == 0) throw error("Hồ sơ đã được bổ sung hoặc lượt lưu trú không còn tồn tại.");
+    }
+
     private void openStay(HotelRoom room, CheckIn input, java.security.Principal actor, UUID groupId, Instant expectedIn, Instant availabilityEnd) {
         if (!room.version.equals(input.version()) || !room.presence.equals("VACANT") || !room.active
                 || !room.roomType.active || !room.cleanliness.equals("CLEAN") || !room.operationalStatus.equals("IN_SERVICE")) throw error("Phòng phải sạch, đang phục vụ và chưa có khách. Hãy tải lại sơ đồ.");
@@ -200,28 +296,39 @@ public class StayController {
             reservationId, Timestamp.from(availabilityEnd), Timestamp.from(start), room.id))) {
             throw error("Phòng đang có khách hoặc trùng lịch đặt. Hãy tìm lại phòng.");
         }
-        for (var guest : input.guests()) {
-            if (!Set.of("VN_ADULT","VN_CHILD","FOREIGN_ADULT","FOREIGN_CHILD").contains(guest.kind())) throw error("Loại khách không hợp lệ");
-            if (guest.birthDate().isAfter(LocalDate.now(HOTEL_ZONE))) throw error("Ngày sinh không hợp lệ");
-            if (guest.kind().startsWith("FOREIGN") && (blank(guest.document()) || blank(guest.nationality()) || blank(guest.gender()))) throw error("Khách nước ngoài cần passport, quốc tịch, giới tính");
-            if (guest.kind().equals("VN_ADULT") && (blank(guest.document()) || blank(guest.gender()) || blank(guest.address()))) throw error("Khách Việt Nam cần CCCD, giới tính, địa chỉ");
-            if (guest.kind().equals("VN_CHILD") && blank(guest.address())) throw error("Trẻ em Việt Nam cần nơi ở");
-        }
+        boolean pending = Boolean.TRUE.equals(input.deferGuests());
+        var guests = pending ? List.<Guest>of() : input.guests();
+        if (!pending) validateGuests(guests);
         var rateSnapshot = (String) reservation.get("snapshot");
         if (rateSnapshot == null) {
             var rates = jdbc.queryForList(BookingController.RATE_SNAPSHOT + "?", String.class, room.roomType.id);
             if (rates.isEmpty()) throw error("Loại phòng chưa có bảng giá");
             rateSnapshot = rates.getFirst();
         }
-        try {
-            var mapper = tools.jackson.databind.json.JsonMapper.builder().findAndAddModules().build();
-            jdbc.update("insert into stays(room_id,checked_in,expected_out,rental_mode,guests,rate_snapshot,actor,group_id,expected_in,reservation_id) values (?,?,?,'HOUR',cast(? as jsonb),cast(? as jsonb),?,?,?,?)",
-                room.id, Timestamp.from(now), Timestamp.from(input.expectedOut()), mapper.writeValueAsString(input.guests()),
-                rateSnapshot, actor.getName(), groupId, expectedIn == null ? null : Timestamp.from(expectedIn), reservationId);
-        } catch (tools.jackson.core.JacksonException e) { throw new IllegalStateException(e); }
+        jdbc.update("""
+            insert into stays(room_id,checked_in,expected_out,rental_mode,guests,rate_snapshot,actor,group_id,
+                expected_in,reservation_id,guests_pending)
+            values (?,?,?,'HOUR',cast(? as jsonb),cast(? as jsonb),?,?,?,?,?)
+            """, room.id, Timestamp.from(now), Timestamp.from(input.expectedOut()), guestJson(guests),
+            rateSnapshot, actor.getName(), groupId, expectedIn == null ? null : Timestamp.from(expectedIn), reservationId, pending);
         room.presence = "OCCUPIED";
         rooms.saveAndFlush(room);
     }
+    private void validateGuests(List<Guest> guests) {
+        if (guests == null || guests.isEmpty()) throw error("Nhập thông tin khách hoặc chọn bổ sung sau.");
+        for (var guest : guests) {
+            if (!Set.of("VN_ADULT","VN_CHILD","FOREIGN_ADULT","FOREIGN_CHILD").contains(guest.kind())) throw error("Loại khách không hợp lệ");
+            if (guest.birthDate().isAfter(LocalDate.now(HOTEL_ZONE))) throw error("Ngày sinh không hợp lệ");
+            if (guest.kind().startsWith("FOREIGN") && (blank(guest.document()) || blank(guest.nationality()) || blank(guest.gender()))) throw error("Khách nước ngoài cần passport, quốc tịch, giới tính");
+            if (guest.kind().equals("VN_ADULT") && (blank(guest.document()) || blank(guest.gender()) || blank(guest.address()))) throw error("Khách Việt Nam cần CCCD, giới tính, địa chỉ");
+            if (guest.kind().equals("VN_CHILD") && blank(guest.address())) throw error("Trẻ em Việt Nam cần nơi ở");
+        }
+    }
+
+    private String guestJson(List<Guest> guests) {
+        return guestJsonMapper.writeValueAsString(guests);
+    }
+
     private boolean blank(String value) { return value == null || value.isBlank(); }
     @GetMapping(ROOM_STAY)
     @Transactional(readOnly=true)
@@ -265,6 +372,7 @@ public class StayController {
             var deposit = depositForStay((Long) stay.get("reservation_id"));
             result.put("depositRemaining", deposit.remaining());
             result.put("lastDepositRoom", deposit.lastRoom());
+            result.put("refundExcessRequired", deposit.refundExcessRequired());
             applyDeposit(result, total, deposit, null);
         }
         return result;
@@ -282,19 +390,19 @@ public class StayController {
         bill.put("balanceDue", total.subtract(applied));
     }
 
-    record DepositBalance(BigDecimal remaining, boolean lastRoom) {}
+    record DepositBalance(BigDecimal remaining, boolean lastRoom, boolean refundExcessRequired) {}
 
     private DepositBalance depositForStay(long reservationId) {
         return jdbc.queryForObject("""
             select b.deposit_paid - coalesce(sum((s.receipt->>'depositApplied')::numeric), 0) as remaining,
                 count(*) filter (where other.id <> current.id and other.status='CONFIRMED'
-                    and s.checked_out is null) = 0 as last_room
+                    and s.checked_out is null) = 0 as last_room, b.revision>0 as refund_excess_required
             from room_reservations current join booking_orders b on b.id=current.booking_id
             join room_reservations other on other.booking_id=b.id
             left join stays s on s.reservation_id=other.id
             where current.id=? group by b.id
             """, (row, index) -> new DepositBalance(row.getBigDecimal("remaining").max(BigDecimal.ZERO),
-                row.getBoolean("last_room")), reservationId);
+                row.getBoolean("last_room"), row.getBoolean("refund_excess_required")), reservationId);
     }
 
     private List<Map<String,Object>> billRates(Long... ids) {
@@ -405,7 +513,8 @@ public class StayController {
         if (((Number)stay.get("version")).longValue() != input.version() || ((BigDecimal)bill.get("total")).compareTo(input.expectedTotal()) != 0) throw error("Bill phòng " + room.number + " đã thay đổi. Hãy xem lại trước khi thanh toán.");
         var total = (BigDecimal) bill.get("total");
         if (reservationId != null) {
-            var deposit = new DepositBalance((BigDecimal) bill.get("depositRemaining"), (Boolean) bill.get("lastDepositRoom"));
+            var deposit = new DepositBalance((BigDecimal) bill.get("depositRemaining"), (Boolean) bill.get("lastDepositRoom"),
+                (Boolean) bill.get("refundExcessRequired"));
             applyDeposit(bill, total, deposit, input.depositToApply());
             var balance = (BigDecimal) bill.get("balanceDue");
             var excess = (BigDecimal) bill.get("depositExcess");
@@ -413,10 +522,15 @@ public class StayController {
                     || input.expectedDepositExcess() == null || excess.compareTo(input.expectedDepositExcess()) != 0) {
                 throw error("Phần đối trừ cọc đã thay đổi. Hãy xem lại bảng kê.");
             }
-            if (excess.signum() > 0 && input.depositDecision() == null) {
-                throw error("Chọn hoàn hoặc giữ phần cọc dư trước khi checkout.");
-            }
             boolean refund = "REFUND".equals(input.depositDecision());
+            if (excess.signum() > 0) {
+                if (deposit.refundExcessRequired() && !refund) {
+                    throw error("Xác nhận đã hoàn phần cọc dư của phiếu đã thay đổi trước khi checkout.");
+                }
+                if (input.depositDecision() == null) {
+                    throw error("Chọn hoàn hoặc giữ phần cọc dư trước khi checkout.");
+                }
+            }
             var retained = refund ? BigDecimal.ZERO : excess;
             bill.put("depositRefund", refund ? excess : BigDecimal.ZERO);
             bill.put("depositRetained", retained);
