@@ -1,3 +1,4 @@
+import { phoneInputProps } from './phoneInput'
 import Dropdown from './Dropdown'
 import { useState } from 'react'
 
@@ -11,7 +12,7 @@ export default function StayGuestFields({ prefix = '' }: { prefix?: string }) {
       <option value="FOREIGN_CHILD">Trẻ em nước ngoài</option>
     </Dropdown></label>
     <label>Họ tên<input name={prefix + 'name'} required maxLength={200} /></label>
-    <label>Điện thoại (không bắt buộc)<input type="tel" name={prefix + 'phone'} maxLength={40} /></label>
+    <label>Điện thoại (không bắt buộc)<input name={prefix + 'phone'} {...phoneInputProps} /></label>
     <label>Ngày sinh<input name={prefix + 'birthDate'} type="date" required /></label>
     {kind !== 'VN_CHILD' && <>
       <label>Giới tính<Dropdown name={prefix + 'gender'} defaultValue="" required>

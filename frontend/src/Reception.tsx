@@ -1,3 +1,4 @@
+import { hotelDate } from './bookingApi'
 import StayForm from './StayForm'
 import PendingGuestDetails from './PendingGuestDetails'
 import GroupCheckIn from './GroupCheckIn'
@@ -6,7 +7,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { Dispatch, SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { compareFloors } from './floorOrder'
-export type RoomState = { room: { id: number; number: string; version: number; cleanliness: string; operationalStatus: string; active: boolean; presence: string; floor: { id: number; name: string; sortOrder: number }; roomType: { name: string } }; bookingStatus: string; hasActiveStay: boolean; stayGroupId: string | null }
+export type RoomState = { room: { id: number; number: string; version: number; cleanliness: string; operationalStatus: string; active: boolean; presence: string; floor: { id: number; name: string; sortOrder: number }; roomType: { name: string } }; bookingStatus: string; hasActiveStay: boolean; stayGroupId: string | null; checkedIn?: string | null; expectedOut?: string | null }
+function positionStayTooltip(event: React.SyntheticEvent<HTMLButtonElement>) {
+  const tile = event.currentTarget
+  const bounds = tile.getBoundingClientRect()
+  const rightSpace = document.documentElement.clientWidth - bounds.right
+  tile.dataset.tooltipSide = rightSpace >= 240 || rightSpace >= bounds.left ? 'right' : 'left'
+  tile.style.setProperty('--stay-tooltip-space', `${Math.max(rightSpace, bounds.left) - 12}px`)
+}
+
 function canCheckIn({ room, bookingStatus, hasActiveStay }: RoomState) {
   return room.presence === 'VACANT' && room.cleanliness === 'CLEAN' &&
     bookingStatus === 'AVAILABLE' && !hasActiveStay
@@ -139,7 +148,7 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
       setToast(true)
     } catch (error) { setMessage((error as Error).message) } finally { setBusy(false) }
   }
-  const badges = [['OCCUPIED', 'Đang có khách'], ['OUT', 'Khách ra ngoài'], ['DIRTY', 'Cần dọn'], ['CLEAN', 'Sạch'], ['MAINTENANCE', 'Đang sửa chữa'], ['IN_SERVICE', 'Đang phục vụ']] as const
+  const badges = [['OCCUPIED', 'Đang có khách'], ['OUT', 'Khách ra ngoài'], ['DIRTY', 'Cần dọn'], ['CLEAN', 'Sạch'], ['MAINTENANCE', 'Đang sửa chữa'], ['IN_SERVICE', 'Không bảo trì']] as const
   const boardBadges = housekeepingOnly
     ? [['OCCUPIED', 'Khách trong phòng'], ['OUT', 'Khách ra ngoài'], ['VACANT', 'Phòng trống'], ['DIRTY', 'Bẩn / Cần dọn'], ['CLEAN', 'Sạch']]
     : badges
@@ -189,7 +198,12 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
             const { room } = entry
             const state = !room.active ? 'inactive' : room.operationalStatus === 'MAINTENANCE' ? 'maintenance'
               : (room.presence === 'VACANT' ? room.cleanliness : room.presence).toLowerCase()
+            const stayTiming = entry.hasActiveStay && entry.checkedIn && entry.expectedOut
+              ? { checkIn: hotelDate(entry.checkedIn), checkOut: hotelDate(entry.expectedOut) } : undefined
             return <button type="button" key={room.id} className={`room-tile state-${state}`}
+              aria-describedby={stayTiming ? `room-stay-time-${room.id}` : undefined}
+              onPointerEnter={stayTiming ? positionStayTooltip : undefined}
+              onFocus={stayTiming ? positionStayTooltip : undefined}
               disabled={busy || loading} aria-haspopup="dialog" aria-expanded={selected?.room.id === room.id}
               onClick={event => {
                 if (event.detail > 0) {
@@ -200,6 +214,12 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
                 openRoomMenu(entry, bounds.left, bounds.bottom, false)
               }}>
               <strong>{room.number}</strong>
+              {stayTiming && <span className="room-stay-tooltip" role="tooltip" id={`room-stay-time-${room.id}`}>
+                <strong>Check in</strong>
+                <em className="room-stay-tooltip-time">{stayTiming.checkIn}</em>
+                <strong>Check out dự kiến</strong>
+                <span className="room-stay-tooltip-time">{stayTiming.checkOut}</span>
+              </span>}
               <span>{room.roomType.name}</span>
               {housekeepingOnly ? <>
                 <span className="room-status-label">{room.presence === 'OUT' ? 'Khách ra ngoài' : room.presence === 'OCCUPIED' ? 'Khách trong phòng' : 'Phòng trống'}</span>
@@ -207,7 +227,7 @@ export default function Reception({ cachedRooms, onRoomsLoaded, housekeepingOnly
               </> : <>
               <span className={`room-status-label state-${room.cleanliness.toLowerCase()}`}>{room.cleanliness === 'CLEAN' ? 'Sạch' : 'Bẩn'}</span>
               <span className={`room-status-label state-${!room.active ? 'inactive' : room.operationalStatus.toLowerCase()}`}>
-                {!room.active ? 'Ngừng phục vụ' : room.operationalStatus === 'MAINTENANCE' ? 'Đang sửa chữa' : 'Đang phục vụ'}
+                {!room.active ? 'Ngừng phục vụ' : room.operationalStatus === 'MAINTENANCE' ? 'Đang sửa chữa' : 'Không bảo trì'}
               </span>
               {room.presence !== 'VACANT' && <span className={`room-status-label state-${room.presence.toLowerCase()}`}>
                 {badges.find(([key]) => key === room.presence)?.[1]}

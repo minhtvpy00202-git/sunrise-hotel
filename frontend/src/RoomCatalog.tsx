@@ -1,3 +1,4 @@
+import FeatureTabs from './FeatureTabs'
 import Dropdown from './Dropdown'
 import { useLocalDirectory } from './useLocalDirectory';
 import RoomPhotoEditor from './RoomPhotoEditor';
@@ -70,7 +71,7 @@ async function save(path: string, data: object | undefined, method = "POST") {
 export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
   const [photoDraft, setPhotoDraft] = useState<PhotoDraft[] | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
-  const [tab, setTab] = useState("types");
+  const [tab, setTab] = useState<"types" | "floors" | "rooms">("types");
   const [types, setTypes] = useState<Type[]>([]);
   const [floors, setFloors] = useState<Floor[]>([]);
   const [editing, setEditing] = useState<Type | null>(null);
@@ -264,28 +265,15 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
         <p className="eyebrow">DANH MỤC KHÁCH SẠN</p>
         <h1>{title}</h1>
       </div>
-      <nav className="catalog-tabs" aria-label="Danh mục phòng">
-        {[
-          ["types", "Loại phòng"],
-          ["floors", "Tầng"],
-          ["rooms", "Phòng"],
-        ].map(([key, label]) => (
-          <button
-            key={key}
-            disabled={busy}
-            aria-pressed={tab === key}
-            onClick={() => {
-              setTab(key);
-              setPage(0);
-              resetEditor();
-              setError("");
-              setNotice("");
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      <FeatureTabs label="Danh mục phòng" current={tab} disabled={busy}
+        tabs={ [["types", "Loại phòng"], ["floors", "Tầng"], ["rooms", "Phòng"]] }
+        onChange={key => {
+          setTab(key);
+          setPage(0);
+          resetEditor();
+          setError("");
+          setNotice("");
+        }}/>
       {error && (
         <p role="alert" className="feedback">
           {error}
@@ -469,7 +457,7 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                         editingRoom?.operationalStatus ?? "IN_SERVICE"
                       }
                     >
-                      <option value="IN_SERVICE">Đang phục vụ</option>
+                      <option value="IN_SERVICE">Không bảo trì</option>
                       <option value="MAINTENANCE">Đang sửa chữa</option>
                     </Dropdown>
                   </label>
@@ -669,7 +657,7 @@ export default function RoomCatalog({ owner = false }: { owner?: boolean }) {
                                     ? "Ngừng sử dụng"
                                     : room.operationalStatus === "MAINTENANCE"
                                       ? "Đang sửa chữa"
-                                      : "Đang phục vụ"}
+                                      : "Không bảo trì"}
                                 </span>
                               </button>
                             ))}

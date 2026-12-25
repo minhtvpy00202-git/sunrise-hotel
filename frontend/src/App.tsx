@@ -1,3 +1,4 @@
+import RoomStock from './RoomStock'
 import WarehouseCatalog from './WarehouseCatalog'
 import Reception from './Reception'
 import type { RoomState } from './Reception'
@@ -14,8 +15,10 @@ import Customers from './Customers'
 import RevenueReport from './RevenueReport'
 import ProfileDialog, { Avatar } from './ProfileDialog'
 import type { Profile } from './ProfileDialog'
+import Modal from './Modal'
+import { forgetSession, observeSessionLoss, rememberSession } from './sessionLoss'
 
-type Session = { username: string; authorities: { authority: string }[]; displayName: string; avatarVersion: string }
+type Session = { username: string; authorities: { authority: string }[]; displayName: string; avatarVersion: string; expiresAt?: number }
 
 async function mutate(url: string, body?: BodyInit, contentType?: string) {
   const response = await fetch('/api/v1/session/csrf')
@@ -32,6 +35,7 @@ export default function App() {
   const [displayName, setDisplayName] = useState('')
   const [avatarVersion, setAvatarVersion] = useState('')
   const [profileOpen, setProfileOpen] = useState(false)
+  const [canViewRoomStock, setCanViewRoomStock] = useState(false)
   const [warehouse, setWarehouse] = useState(false)
   const [canManageRooms, setCanManageRooms] = useState(false)
   const [housekeepingOnly, setHousekeepingOnly] = useState(false)
@@ -43,11 +47,15 @@ export default function App() {
   const [internal, setInternal] = useState(false)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [sessionLoss, setSessionLoss] = useState('')
+  useEffect(() => observeSessionLoss(reason => setSessionLoss(current => current || reason)), [])
   function applySession(session: Session) {
+    rememberSession(session.expiresAt)
     const roles = session.authorities.map(role => role.authority)
     setCustomer(roles.includes('ROLE_CUSTOMER'))
     setWarehouse(roles.includes('ROLE_OWNER') || roles.includes('ROLE_WAREHOUSE_KEEPER'))
     setOwner(roles.includes('ROLE_OWNER'))
+    setCanViewRoomStock(roles.some(role => role === 'ROLE_OWNER' || role === 'ROLE_RECEPTIONIST'))
     setCanManageRooms(roles.includes('ROLE_OWNER') || roles.includes('ROLE_MANAGER'))
     setCanViewRevenue(roles.some(role => ['ROLE_OWNER', 'ROLE_RECEPTIONIST'].includes(role)))
     const receptionAccess = roles.some(role => ['ROLE_RECEPTIONIST', 'ROLE_MANAGER', 'ROLE_OWNER'].includes(role))
@@ -60,12 +68,15 @@ export default function App() {
     setAvatarVersion(session.avatarVersion)
   }
   useEffect(() => {
-    fetch('/api/v1/session').then(async response => {
-      if (response.ok) {
-        applySession(await response.json())
-        setInternal(!new URLSearchParams(window.location.search).has('dat-phong'))
-      }
-    }).catch(() => setMessage('Chưa kết nối được backend.'))
+    const request = new AbortController()
+    fetch('/api/v1/session', { cache: 'no-store', signal: request.signal }).then(async response => {
+      if (!response.ok) return
+      const session: Session = await response.json()
+      if (request.signal.aborted) return
+      applySession(session)
+      setInternal(!new URLSearchParams(window.location.search).has('dat-phong'))
+    }).catch(() => { if (!request.signal.aborted) setMessage('Chưa kết nối được backend.') })
+    return () => request.abort()
   }, [])
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setMessage('')
@@ -73,7 +84,8 @@ export default function App() {
     try {
       const response = await mutate('/api/v1/session/login', new URLSearchParams({ username: String(data.get('username')), password: String(data.get('password')) }))
       if (!response.ok) throw new Error('Đăng nhập thất bại. Kiểm tra tài khoản và mật khẩu.')
-      const sessionResponse = await fetch('/api/v1/session')
+      rememberSession()
+      const sessionResponse = await fetch('/api/v1/session', { cache: 'no-store' })
       if (!sessionResponse.ok) throw new Error('Không thể tải quyền tài khoản.')
       const session: Session = await sessionResponse.json()
       applySession(session)
@@ -87,6 +99,7 @@ export default function App() {
     try {
       const response = await mutate('/api/v1/session/logout')
       if (!response.ok) throw new Error('Chưa đăng xuất được.')
+      forgetSession()
       setProfileOpen(false); setDisplayName(''); setAvatarVersion(''); setUsername(null); setCustomer(false); setReceptionRooms(null); setMessage(''); setPublicBooking(false); setInternal(false)
     } catch (error) { setMessage((error as Error).message) }
   }
@@ -116,7 +129,7 @@ export default function App() {
       <button className="secondary" onClick={logout}>Đăng xuất</button>
     </div> : <span className="header-caption">Chào mừng đến với Sunrise Hotel</span>}</header>
     {username && profileOpen && <ProfileDialog key={`profile:${username}`} onClose={() => setProfileOpen(false)} onSaved={updateGreeting} />}
-    {username && !publicBooking && !customerBooking && <aside className="sidebar"><p>QUẢN LÝ KHÁCH SẠN</p>{warehouse && <a href="#workspace" onClick={event => navigate(event, 'warehouse')} aria-current={view === 'warehouse' && warehouse ? 'page' : undefined}>Quản lý kho</a>}{(canCheckout || housekeepingOnly) && <a href="#workspace" onClick={event => navigate(event, 'reception')} aria-current={view === 'reception' ? 'page' : undefined}>{housekeepingOnly ? 'Sơ đồ buồng phòng' : 'Sơ đồ lễ tân'}</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'checkout')} aria-current={view === 'checkout' ? 'page' : undefined}>Check out</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'booking')} aria-current={view === 'booking' ? 'page' : undefined}>Đặt phòng</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'booking-board')} aria-current={view === 'booking-board' ? 'page' : undefined}>Bảng đặt phòng</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'customers')} aria-current={view === 'customers' ? 'page' : undefined}>Khách hàng</a>}{canViewRevenue && <a href="#workspace" onClick={event => navigate(event, 'revenue')} aria-current={view === 'revenue' ? 'page' : undefined}>{owner ? 'Thống kê doanh thu' : 'Doanh thu cá nhân'}</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'booking-settings')} aria-current={view === 'booking-settings' ? 'page' : undefined}>Cấu hình đặt phòng</a>}{canManageRooms && <a href="#workspace" onClick={event => navigate(event, 'rooms')} aria-current={view === 'rooms' ? 'page' : undefined}>Danh mục phòng</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'employees')} aria-current={view === 'employees' ? 'page' : undefined}>Nhân viên</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'accounts')} aria-current={view === 'accounts' ? 'page' : undefined}>Tài khoản</a>}<div className="sidebar-bottom">SUNRISE HOTEL<br /><span>Không gian quản lý</span></div></aside>}
+    {username && !publicBooking && !customerBooking && <aside className="sidebar"><p>QUẢN LÝ KHÁCH SẠN</p>{warehouse && <a href="#workspace" onClick={event => navigate(event, 'warehouse')} aria-current={view === 'warehouse' && warehouse ? 'page' : undefined}>Quản lý kho</a>}{(canCheckout || housekeepingOnly) && <a href="#workspace" onClick={event => navigate(event, 'reception')} aria-current={view === 'reception' ? 'page' : undefined}>{housekeepingOnly ? 'Sơ đồ buồng phòng' : 'Sơ đồ lễ tân'}</a>}{canViewRoomStock && <a href="#workspace" onClick={event => navigate(event, 'room-stock')} aria-current={view === 'room-stock' ? 'page' : undefined}>Kiểm hàng trong phòng</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'checkout')} aria-current={view === 'checkout' ? 'page' : undefined}>Check out</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'booking')} aria-current={view === 'booking' ? 'page' : undefined}>Đặt phòng</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'booking-board')} aria-current={view === 'booking-board' ? 'page' : undefined}>Bảng đặt phòng</a>}{canCheckout && <a href="#workspace" onClick={event => navigate(event, 'customers')} aria-current={view === 'customers' ? 'page' : undefined}>Khách hàng</a>}{canViewRevenue && <a href="#workspace" onClick={event => navigate(event, 'revenue')} aria-current={view === 'revenue' ? 'page' : undefined}>{owner ? 'Thống kê doanh thu' : 'Doanh thu cá nhân'}</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'booking-settings')} aria-current={view === 'booking-settings' ? 'page' : undefined}>Cấu hình đặt phòng</a>}{canManageRooms && <a href="#workspace" onClick={event => navigate(event, 'rooms')} aria-current={view === 'rooms' ? 'page' : undefined}>Danh mục phòng</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'employees')} aria-current={view === 'employees' ? 'page' : undefined}>Nhân viên</a>}{owner && <a href="#workspace" onClick={event => navigate(event, 'accounts')} aria-current={view === 'accounts' ? 'page' : undefined}>Tài khoản</a>}<div className="sidebar-bottom">SUNRISE HOTEL<br /><span>Không gian quản lý</span></div></aside>}
     <div id="workspace" className="app-workspace" ref={workspace} tabIndex={-1}>
     {publicBooking || customerBooking ? <BookingDesk key={username ?? 'guest'} online customer={customer}
       initialOrders={customerBooking} onBack={!customerBooking ? () => { setPublicBooking(false); if (username) setInternal(true) } : undefined}
@@ -128,9 +141,16 @@ export default function App() {
       <label>Tài khoản<input name="username" autoComplete="username" required maxLength={100} /></label>
       <label>Mật khẩu<input name="password" type="password" autoComplete="current-password" required /></label>
       <button className="primary" disabled={busy}>{busy ? "Đang đăng nhập…" : "Đăng nhập"}</button><button className="text-button" type="button" onClick={() => { setInternal(false); setMessage('') }}>Về trang chủ</button>
-    </form></div></section> : view === 'warehouse' && warehouse ? <WarehouseCatalog /> : view === 'reception' && (canCheckout || housekeepingOnly) ? <Reception housekeepingOnly={housekeepingOnly} cachedRooms={receptionRooms} onRoomsLoaded={setReceptionRooms} /> : view === 'checkout' && canCheckout ? <CheckoutDesk /> : view === 'booking-board' && canCheckout ? <BookingBoard onNew={() => setView('booking')} /> : view === 'booking' && canCheckout ? <BookingDesk /> : view === 'customers' && canCheckout ? <Customers /> : view === 'revenue' && canViewRevenue ? <RevenueReport owner={owner} /> : view === 'booking-settings' && owner ? <BookingSettings /> : owner && view === 'employees' ? <Accounts key="employees" staff onProfileSaved={updateGreeting} /> : owner && view === 'accounts' ? <Accounts key="accounts" /> : view === 'rooms' && canManageRooms ? <RoomCatalog owner={owner} /> : null}
+    </form></div></section> : view === 'warehouse' && warehouse ? <WarehouseCatalog owner={owner} /> : view === 'room-stock' && canViewRoomStock ? <RoomStock /> : view === 'reception' && (canCheckout || housekeepingOnly) ? <Reception housekeepingOnly={housekeepingOnly} cachedRooms={receptionRooms} onRoomsLoaded={setReceptionRooms} /> : view === 'checkout' && canCheckout ? <CheckoutDesk /> : view === 'booking-board' && canCheckout ? <BookingBoard onNew={() => setView('booking')} /> : view === 'booking' && canCheckout ? <BookingDesk /> : view === 'customers' && canCheckout ? <Customers /> : view === 'revenue' && canViewRevenue ? <RevenueReport owner={owner} /> : view === 'booking-settings' && owner ? <BookingSettings /> : owner && view === 'employees' ? <Accounts key="employees" staff onProfileSaved={updateGreeting} /> : owner && view === 'accounts' ? <Accounts key="accounts" /> : view === 'rooms' && canManageRooms ? <RoomCatalog owner={owner} /> : null}
     {message && <p className="feedback" role="status">{message}</p>}
     </div>
     <footer>Sunrise Hotel · Việt Nam</footer>
+    {sessionLoss && <Modal title="Cần đăng nhập lại" busy onClose={() => {}}>
+      <p role="alert">{sessionLoss}, bạn cần đăng nhập lại để tiếp tục sử dụng.</p>
+      <button className="primary" autoFocus type="button" onClick={() => {
+        forgetSession()
+        window.location.replace('/')
+      }}>OK</button>
+    </Modal>}
   </main>
 }

@@ -33,7 +33,7 @@ public class ReceptionController {
     public record BoardRoomType(String name) {}
     public record BoardRoom(long id, String number, long version, boolean active, String cleanliness,
         String operationalStatus, String presence, BoardFloor floor, BoardRoomType roomType) {}
-    public record BoardRoomState(BoardRoom room, String bookingStatus, boolean hasActiveStay, UUID stayGroupId) {}
+    public record BoardRoomState(BoardRoom room, String bookingStatus, boolean hasActiveStay, UUID stayGroupId, java.time.OffsetDateTime checkedIn, java.time.OffsetDateTime expectedOut) {}
 
     @GetMapping("/board")
     @Transactional(readOnly=true)
@@ -48,7 +48,7 @@ public class ReceptionController {
             select r.id, r.number, r.version, r.active, r.cleanliness, r.operational_status, r.presence,
                 f.id as floor_id, f.name as floor_name, f.sort_order, t.name as type_name,
                 (r.active and t.active and r.operational_status='IN_SERVICE') as available,
-                (s.id is not null) as has_active_stay, s.group_id
+                (s.id is not null) as has_active_stay, s.group_id,s.checked_in,s.expected_out
             from rooms r
             join floors f on f.id=r.floor_id
             join room_types t on t.id=r.room_type_id
@@ -65,7 +65,8 @@ public class ReceptionController {
                     row.getString("presence"), new BoardFloor(row.getLong("floor_id"), row.getString("floor_name"),
                         row.getInt("sort_order")), new BoardRoomType(row.getString("type_name"))),
                 row.getBoolean("available") ? "AVAILABLE" : "UNAVAILABLE",
-                row.getBoolean("has_active_stay"), row.getObject("group_id", UUID.class)),
+                row.getBoolean("has_active_stay"), row.getObject("group_id", UUID.class),
+                row.getObject("checked_in", java.time.OffsetDateTime.class), row.getObject("expected_out", java.time.OffsetDateTime.class)),
                 activeOnly, query, presence, cleanliness, operation);
     }
 

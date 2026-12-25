@@ -1,3 +1,5 @@
+import FeatureTabs from './FeatureTabs'
+import { phoneInputProps } from './phoneInput'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import BookingOrders from './BookingOrders'
@@ -82,16 +84,13 @@ export default function BookingDesk({ online = false, customer = false, initialO
   const [editing, setEditing] = useState<BookingReceipt | null>(null)
   const [updated, setUpdated] = useState<BookingReceipt | null>(null)
   const currentTab = online && !customer ? 'create' : tab
-  const tabs = [['create', 'Đặt phòng mới'], ['orders', online ? 'Đặt phòng của tôi' : 'Phiếu đặt phòng']]
+  const tabs: [string, string][] = [['create', 'Đặt phòng mới'], ['orders', online ? 'Đặt phòng của tôi' : 'Phiếu đặt phòng']]
   if (!online) tabs.push(['publication', 'Đăng phòng lên trang khách'])
 
   return <section id="content" className={online ? 'booking-workspace booking-online' : 'booking-workspace management-content'}>
     {online && onBack && <button className="text-button" type="button" onClick={onBack}>← Về trang chủ</button>}
     <h1>{editing ? 'Thay đổi đặt phòng' : 'Đặt phòng'}</h1>
-    {!editing && (!online || customer) && <div className="status-badges" role="group" aria-label="Đặt phòng">
-      {tabs.map(([id, label]) =>
-        <button type="button" key={id} aria-pressed={currentTab === id} onClick={() => setTab(id)}>{label}</button>)}
-    </div>}
+    {!editing && (!online || customer) && <FeatureTabs label="Đặt phòng" tabs={tabs} current={currentTab} onChange={setTab}/>}
     {online && !customer && onSignIn && <button type="button" onClick={onSignIn}>Đăng nhập để quản lý đặt phòng</button>}
     {editing ? <BookingForm key={editing.id} online={online} editing={editing}
       onCancel={() => setEditing(null)} onChanged={result => { setUpdated(result); setEditing(null) }} />
@@ -352,7 +351,7 @@ function BookingForm({ online, editing, onCancel, onChanged, onOrders }: {
                 </label>}
                 <div className="booking-fields">
                   <label>Tên người đặt<input name="guestName" required maxLength={200} /></label>
-                  <label>Số điện thoại<input name="phone" type="tel" required maxLength={40} /></label>
+                  <label>Số điện thoại<input name="phone" {...phoneInputProps} required /></label>
                 </div>
                 <div className="booking-actions">
                   <button type="button" onClick={() => setQuote(null)}>Quay lại phòng đã chọn</button>

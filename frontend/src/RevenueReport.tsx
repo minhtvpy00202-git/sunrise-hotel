@@ -1,3 +1,4 @@
+import FeatureTabs from './FeatureTabs'
 import Modal from './Modal'
 import Dropdown from './Dropdown'
 import { useEffect, useState } from 'react'
@@ -159,13 +160,11 @@ export default function RevenueReport({ owner }: { owner: boolean }) {
   const [openedDeposits, setOpenedDeposits] = useState(false)
   return <section id="content" className="management-content revenue-report">
     <h1>{view === 'deposits' ? 'Tiền cọc đã nhận' : owner ? 'Thống kê doanh thu' : 'Doanh thu cá nhân'}</h1>
-    <div className="status-badges revenue-views" aria-label="Chọn báo cáo">
-      <button aria-pressed={view === 'revenue'} onClick={() => setView('revenue')}>Doanh thu</button>
-      <button aria-pressed={view === 'deposits'} onClick={() => {
-        setOpenedDeposits(true)
-        setView('deposits')
-      }}>Tiền cọc</button>
-    </div>
+    <FeatureTabs label="Chọn báo cáo" tabs={ [['revenue', 'Doanh thu'], ['deposits', 'Tiền cọc']] }
+      current={view} onChange={next => {
+        if (next === 'deposits') setOpenedDeposits(true)
+        setView(next)
+      }}/>
     <div hidden={view !== 'revenue'}><RevenueSummary owner={owner} /></div>
     {openedDeposits && <div hidden={view !== 'deposits'}><DepositReport /></div>}
   </section>

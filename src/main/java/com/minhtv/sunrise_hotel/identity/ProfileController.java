@@ -32,7 +32,7 @@ public class ProfileController {
     public ProfileController(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
     public record Personal(
-        @Size(max=200) String fullName, @Size(max=40) String phone, @Email @Size(max=254) String email,
+        @Size(max=200) String fullName, @jakarta.validation.constraints.Pattern(regexp="(?:0[0-9]{0,10})?", message="Số điện thoại phải bắt đầu bằng 0 và tối đa 11 chữ số.") String phone, @Email @Size(max=254) String email,
         @Pattern(regexp="FEMALE|MALE|OTHER|UNDISCLOSED") String gender, @Size(max=500) String address,
         LocalDate birthDate, @Size(max=120) String education) {}
     public record Employment(String employeeCode, Long departmentId, String department,

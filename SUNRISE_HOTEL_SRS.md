@@ -333,7 +333,10 @@ PROPOSED: các dòng bán phải có snapshot giá; ghi nhận hàng đã tiêu 
 
 - Thủ kho và chủ khách sạn truy cập Quản lý kho. Danh mục kho bán hàng nằm trong phân hệ này và dùng chung với danh sách hàng hóa, dịch vụ của lễ tân.
 - Quản lý đơn vị tính, nhà cung cấp, nhãn hiệu và loại hàng. Hàng hóa và dịch vụ có thể bật/tắt bán. Chỉ xóa hàng hóa khỏi danh mục sau khi đã xuất hết tồn. Phiếu cũ giữ thông tin tại thời điểm lập.
-- Tab Hàng hóa cho khai báo tên, loại hàng, nhãn hiệu và đơn vị tính trước, với tồn bằng 0 và chưa mở bán. Tab Phiếu nhập / xuất dùng để lập chứng từ cho các mặt hàng đã khai báo. Mỗi phiếu nhập hoặc xuất ghi một mặt hàng, số lượng, thời điểm và tài khoản lập phiếu. Phiếu nhập ghi nhà cung cấp, đơn giá sau thuế và thuế suất nếu có. Phiếu xuất ghi người nhận, bắt buộc chọn phòng nhận và chặn số lượng vượt tồn kho chính. Khi lập phiếu, hàng chuyển từ kho chính sang tồn của phòng theo FIFO. Khi lễ tân ghi nhận khách sử dụng, hàng được trừ từ tồn phòng theo FIFO và tính vào bảng kê lưu trú. Nhập thêm dùng dòng hàng hiện có.
+- Tab Hàng hóa cho khai báo tên, loại hàng, nhãn hiệu và đơn vị tính trước, với tồn bằng 0 và chưa mở bán. Tab Phiếu nhập / xuất dùng để lập chứng từ cho các mặt hàng đã khai báo. Mỗi phiếu nhập hoặc xuất ghi một hoặc nhiều dòng hàng, số lượng từng dòng, thời điểm và tài khoản lập phiếu. Toàn bộ dòng hàng được lưu và cập nhật tồn trong cùng một giao dịch. Phiếu nhập ghi nhà cung cấp, đơn giá sau thuế và thuế suất nếu có. Phiếu xuất chọn người nhận từ tài khoản đang hoạt động của lễ tân, buồng phòng, quản lý hoặc chủ. Với hàng bán theo phòng, nút Xuất đủ ngưỡng điền số lượng bằng ngưỡng trừ tồn thực tế, tối thiểu 0, và kiểm tra lại khi lưu. Phiếu bắt buộc chọn phòng nhận với hàng bán theo phòng và chặn số lượng vượt tồn kho chính. Vật tư vận hành xuất để sử dụng nội bộ. Hàng sản xuất có danh sách riêng. Khi lập phiếu, hàng chuyển từ kho chính sang tồn của phòng theo FIFO. Khi lễ tân ghi nhận khách sử dụng, hàng được trừ từ tồn phòng theo FIFO và tính vào bảng kê lưu trú. Nhập thêm dùng dòng hàng hiện có.
+- Nhà cung cấp có địa chỉ và điện thoại. Điện thoại bắt đầu bằng 0 và tối đa 11 chữ số. Lọc danh mục hàng theo nhà cung cấp từng nhập, nhãn hiệu và loại hàng.
+- Giá nhập lấy từ chứng từ nhập. Giá bán hàng hóa do chủ khách sạn đặt, được chụp tại lúc ghi nhận hàng khách sử dụng để tính tiền và ghi nhận doanh thu.
+- Lễ tân và chủ khách sạn có bảng kiểm hàng theo phòng. Mỗi mặt hàng bán theo phòng có thể thiết lập ngưỡng tồn trong đơn vị tồn cơ sở. Hàng dưới ngưỡng được đánh dấu, kể cả khi tồn bằng 0.
 - Phiếu tồn kho chụp lại số lượng của mọi mặt hàng còn tồn tại thời điểm bấm in hoặc lưu PDF. Phiếu ghi thời điểm và tài khoản xuất phiếu. Có thể xem và in tồn kho chính, toàn bộ phòng hoặc một phòng cụ thể. Phiếu nhập, xuất dùng cùng bố cục chứng từ khi lập, xem và in.
 
 ### 12.3. PROPOSED
@@ -413,6 +416,7 @@ Quan hệ cốt lõi:
 - Mọi ghi tiền dùng BigDecimal (Java), NUMERIC (PostgreSQL) với scale phù hợp; không dùng float/double để cộng tiền. Định nghĩa quy tắc làm tròn.
 - Lưu timestamp có múi giờ nhất quán (UTC tại storage nếu phù hợp), hiển thị/định giá theo Asia/Ho_Chi_Minh.
 - Transaction và ràng buộc DB cho phân bổ phòng, tài chính, kho. Khóa đồng thời hoặc versioning ở những nơi cần thiết.
+- Phiên đăng nhập có thời hạn tối đa 12 giờ từ lúc đăng nhập. Nếu phiên không còn hợp lệ, hiển thị thông báo và đưa người dùng về trang chủ khi bấm OK.
 - Xác thực server-side, hash mật khẩu, kiểm soát session/token, Google OIDC chính thống, rate limit, chống SQL injection/XSS/CSRF tùy cơ chế xác thực, CORS có giới hạn.
 - Bảo vệ thông tin khách lưu trú; audit log cho giao dịch quan trọng, hạn chế truy cập logs.
 - Truy vấn có phân trang/indices, ảnh tối ưu. Kiểm tra upload file và quyền đọc.

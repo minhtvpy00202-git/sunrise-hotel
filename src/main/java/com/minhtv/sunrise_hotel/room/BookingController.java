@@ -63,7 +63,7 @@ public class BookingController {
     public record Selection(@NotNull @Min(1) @Max(1000) Integer guests,
         @NotEmpty @Size(max=100) List<@NotNull @Valid Choice> rooms) {}
     public record CreateBooking(@NotNull UUID requestId, @NotNull @Valid Selection selection,
-        @NotBlank @Size(max=200) String guestName, @NotBlank @Size(max=40) String phone,
+        @NotBlank @Size(max=200) String guestName, @NotBlank @jakarta.validation.constraints.Pattern(regexp="0[0-9]{0,10}", message="Số điện thoại phải bắt đầu bằng 0 và tối đa 11 chữ số.") String phone,
         boolean requestDeposit, @NotNull BigDecimal expectedTotal, @NotNull BigDecimal expectedDeposit) {}
     public record ChangeQuote(@NotNull @Min(0) Long revision, @NotNull @Valid Selection selection) {}
     public record ChangeBooking(@NotNull @Valid ChangeQuote draft, @NotNull BigDecimal expectedTotal,

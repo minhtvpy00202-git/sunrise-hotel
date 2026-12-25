@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,6 +22,38 @@ class WarehouseTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired StayController stays;
     @Autowired SaleCatalogController sales;
+
+    @BeforeEach
+    void addRecipient() {
+        jdbc.update("insert into app_users(username,password_hash) values ('stock-recipient','unused')");
+        jdbc.update("insert into app_user_roles values ('stock-recipient','RECEPTIONIST')");
+        long department = jdbc.queryForObject(
+            "insert into employee_departments(name) values ('Bộ phận kho thử') returning id", Long.class);
+        jdbc.update("update account_profiles set full_name='Quầy thử',department_id=? where username='stock-recipient'", department);
+    }
+
+    @Test
+    void multipleLinesShareOneReceiptAndOneIssueVoucher() {
+        Principal actor = () -> "warehouse-tester";
+        long unit = warehouse.addReference("units", new WarehouseController.Reference("Cái phiếu nhóm", null));
+        long category = warehouse.addReference("categories", new WarehouseController.Reference("Loại phiếu nhóm", null));
+        long brand = warehouse.addReference("brands", new WarehouseController.Reference("Nhãn phiếu nhóm", null));
+        long supplier = warehouse.addReference("suppliers", new WarehouseController.Reference("Nguồn phiếu nhóm", null));
+        long first = warehouse.defineProduct(new WarehouseController.ProductDefinition("Vật tư một", unit, category, brand), actor);
+        long second = warehouse.defineProduct(new WarehouseController.ProductDefinition("Vật tư hai", unit, category, brand), actor);
+        long receipt = warehouse.receiveVoucher(new WarehouseController.ReceiptVoucher(supplier, List.of(
+            new WarehouseController.ReceiptLine(first, BigDecimal.TEN, BigDecimal.valueOf(1000), null, unit),
+            new WarehouseController.ReceiptLine(second, BigDecimal.valueOf(5), BigDecimal.valueOf(2000), null, unit))), actor);
+        assertThat(warehouse.documentLines(receipt)).extracting(row -> row.get("item_id")).containsExactly(first, second);
+        assertThat(warehouse.documents("IN", "vat tu hai", 0, 30).content()).singleElement().satisfies(row ->
+            assertThat(row).containsEntry("id", receipt).containsEntry("line_count", 2L));
+        long issue = warehouse.issueVoucher(new WarehouseController.IssueVoucher(null, "stock-recipient", List.of(
+            new WarehouseController.IssueLine(first, BigDecimal.ONE, unit, false),
+            new WarehouseController.IssueLine(second, BigDecimal.valueOf(2), unit, false))), actor);
+        assertThat(warehouse.documentLines(issue)).extracting(row -> row.get("item_id")).containsExactly(first, second);
+        assertThat(jdbc.queryForList("select stock from sale_catalog where id in (?,?) order by id", BigDecimal.class, first, second))
+            .containsExactly(new BigDecimal("9.000"), new BigDecimal("3.000"));
+    }
 
     @Test
     void definingProductMakesItSelectableWithoutReceivingStock() {
@@ -64,7 +97,17 @@ class WarehouseTest {
             insert into stays(room_id,expected_out,rental_mode,guests,rate_snapshot,actor)
             values (?,now()+interval '1 day','DAY','[]','{}',?) returning id
             """, Long.class, room, actor.getName());
-        long issue = warehouse.issue(id, new WarehouseController.Issue(room, "Quầy thử", BigDecimal.valueOf(6)), actor);
+        var keeper = org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+            "warehouse-tester", "", List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_WAREHOUSE_KEEPER")));
+        warehouse.editItem(id, new WarehouseController.Item("Nước thử", unit, category, null, BigDecimal.ONE,
+            true, true, false, BigDecimal.valueOf(5)), keeper);
+        assertThat(jdbc.queryForObject("select price from sale_catalog where id=?", BigDecimal.class, id)).isEqualByComparingTo("20000");
+        assertThat(warehouse.items("", "PRODUCT", "", category, null, supplier, "INPUT", 0, 30)
+            .content()).singleElement().satisfies(row -> {
+                assertThat((BigDecimal) row.get("import_price")).isEqualByComparingTo("12000");
+                assertThat(row.get("supplier_ids").toString()).contains(Long.toString(supplier));
+            });
+        long issue = warehouse.issue(id, new WarehouseController.Issue(room, "stock-recipient", BigDecimal.valueOf(6)), actor);
         assertThat(sales.sale(room, "", "PRODUCT", 0, 30).content()).filteredOn(row -> row.get("id").equals(id))
             .singleElement().satisfies(row -> assertThat((BigDecimal) row.get("stock")).isEqualByComparingTo("6"));
 
@@ -82,13 +125,28 @@ class WarehouseTest {
             assertThat(row).containsEntry("room_number", "901");
             assertThat((BigDecimal) row.get("stock")).isEqualByComparingTo("4");
         });
+        assertThat(sales.roomStock().products()).filteredOn(row -> row.get("id").equals(id)).singleElement()
+            .satisfies(row -> assertThat((BigDecimal) row.get("room_stock_threshold")).isEqualByComparingTo("5"));
+        assertThat(sales.roomStock().balances()).filteredOn(row -> row.get("room_id").equals(room) && row.get("item_id").equals(id))
+            .singleElement().satisfies(row -> assertThat((BigDecimal) row.get("stock")).isEqualByComparingTo("4"));
+        assertThat(jdbc.queryForObject("select unit_price from stay_charges where stay_id=?", BigDecimal.class, stay))
+            .isEqualByComparingTo("20000");
         assertThat(warehouse.items("nuoc thu", "PRODUCT", "YES", category, 0, 30).content()).hasSize(1);
         assertThat(warehouse.documents("OUT", "quay thu", 0, 30).content()).singleElement().satisfies(row ->
             assertThat(row).containsEntry("id", issue).containsEntry("actor", actor.getName()).containsEntry("room_name", "901").containsKey("recorded_at"));
-        assertThatThrownBy(() -> warehouse.issue(id, new WarehouseController.Issue(room, "Quầy thử", BigDecimal.TEN), actor))
+        assertThat(warehouse.issueRecipients()).anySatisfy(recipient ->
+            assertThat(recipient).containsEntry("username", "stock-recipient").containsEntry("name", "Quầy thử").containsEntry("department", "Bộ phận kho thử"));
+        assertThat(warehouse.roomTopUp(id, room).needed()).isEqualByComparingTo("1");
+        long topUp = warehouse.issue(id, new WarehouseController.Issue(room, "stock-recipient", BigDecimal.ONE, unit, true), actor);
+        assertThat(jdbc.queryForMap("select recipient,recipient_username,recipient_department from warehouse_documents where id=?", topUp))
+            .containsEntry("recipient", "Quầy thử").containsEntry("recipient_username", "stock-recipient").containsEntry("recipient_department", "Bộ phận kho thử");
+        assertThat(warehouse.roomTopUp(id, room).needed()).isZero();
+        assertThatThrownBy(() -> warehouse.issue(id, new WarehouseController.Issue(room, "stock-recipient", BigDecimal.ONE, unit, true), actor))
+            .isInstanceOf(ResponseStatusException.class).hasMessageContaining("tính lại");
+        assertThatThrownBy(() -> warehouse.issue(id, new WarehouseController.Issue(room, "stock-recipient", BigDecimal.TEN), actor))
             .isInstanceOf(ResponseStatusException.class).hasMessageContaining("vượt tồn");
         assertThat(jdbc.queryForObject("select count(*) from warehouse_documents where item_id=?", Long.class, id))
-            .isEqualTo(3L);
+            .isEqualTo(4L);
     }
 
     @Test
@@ -115,13 +173,13 @@ class WarehouseTest {
         long room = jdbc.queryForObject("""
             insert into rooms(code,number,floor_id,room_type_id) values ('CONV','902',?,?) returning id
             """, Long.class, floor, type);
-        warehouse.issue(product, new WarehouseController.Issue(room, "Lễ tân", BigDecimal.ONE, box), actor);
-        warehouse.issue(product, new WarehouseController.Issue(room, "Lễ tân", BigDecimal.ONE, bottle), actor);
+        warehouse.issue(product, new WarehouseController.Issue(room, "stock-recipient", BigDecimal.ONE, box), actor);
+        warehouse.issue(product, new WarehouseController.Issue(room, "stock-recipient", BigDecimal.ONE, bottle), actor);
         assertThat(warehouse.roomInventory(room, actor).rows()).singleElement()
             .satisfies(row -> assertThat((BigDecimal) row.get("stock")).isEqualByComparingTo("25"));
         assertThat(jdbc.queryForObject("select stock from sale_catalog where id=?", BigDecimal.class, product))
             .isEqualByComparingTo("23");
-        assertThatThrownBy(() -> warehouse.issue(product, new WarehouseController.Issue(room, "Lễ tân", BigDecimal.ONE, otherBox), actor))
+        assertThatThrownBy(() -> warehouse.issue(product, new WarehouseController.Issue(room, "stock-recipient", BigDecimal.ONE, otherBox), actor))
             .isInstanceOf(ResponseStatusException.class).hasMessageContaining("không quy đổi");
     }
 }

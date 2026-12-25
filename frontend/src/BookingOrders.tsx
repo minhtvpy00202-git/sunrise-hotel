@@ -1,3 +1,4 @@
+import FeatureTabs from './FeatureTabs'
 import Dropdown from './Dropdown'
 import { useLocalDirectory } from './useLocalDirectory'
 import { useCallback, useEffect, useState } from 'react'
@@ -61,14 +62,9 @@ export default function BookingOrders({ customer = false, onEdit, updated }: {
     }
   }
   return <>
-    {!customer && <div className="catalog-tabs" role="group" aria-label="Tình trạng nhận phòng">
-      <button type="button" aria-pressed={!receivedAll} onClick={() => { setReceivedAll(false); setPage(0) }}>
-        Chưa nhận đủ phòng
-      </button>
-      <button type="button" aria-pressed={receivedAll} onClick={() => { setReceivedAll(true); setPage(0) }}>
-        Đã nhận đủ phòng
-      </button>
-    </div>}
+    {!customer && <FeatureTabs label="Tình trạng nhận phòng" current={receivedAll ? 'complete' : 'pending'}
+      tabs={ [['pending', 'Chưa nhận đủ phòng'], ['complete', 'Đã nhận đủ phòng']] }
+      onChange={next => { setReceivedAll(next === 'complete'); setPage(0) }}/>}
     <div className="booking-fields">
       {!customer && <label>Tìm mã đặt phòng, khách hoặc số phòng<input type="search" value={query} onChange={event => { setQuery(event.target.value); setPage(0) }} /></label>}
       <button type="button" onClick={refresh}>Tải lại</button>

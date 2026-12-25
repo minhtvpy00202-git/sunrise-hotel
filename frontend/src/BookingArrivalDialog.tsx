@@ -67,8 +67,11 @@ export default function BookingArrivalDialog({ receipt, onClose, onSaved }: {
       <strong>Phòng {room.number}</strong>
       <span>{hotelDate(room.startsAt)} → {hotelDate(room.endsAt)}</span>
       <span>{arrivalStatus[room.status]}</span>
-      <button type="button" className="primary" aria-label={`Check in ngay phòng ${room.number}`}
-        disabled={busy || !room.canCheckIn} onClick={() => checkIn(room)}>Check in ngay</button>
+      <button type="button" className={room.status === 'CHECKED_IN' ? 'arrival-checked-in' : 'primary'}
+        aria-label={room.status === 'CHECKED_IN' ? `Đã check in phòng ${room.number}` : `Check in ngay phòng ${room.number}`}
+        disabled={room.status === 'CHECKED_IN' || busy || !room.canCheckIn} onClick={() => checkIn(room)}>
+        {room.status === 'CHECKED_IN' ? <><strong aria-hidden="true">✓</strong> đã check in</> : 'Check in ngay'}
+      </button>
     </li>)}</ul>}
   </Modal>
 }

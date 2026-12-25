@@ -27,7 +27,7 @@ public class StayController {
     public StayController(JdbcTemplate jdbc, HotelRoomRepository rooms) { this.jdbc = jdbc; this.rooms = rooms; }
     public record Guest(@NotBlank String kind, @NotBlank @Size(max=200) String name,
         @NotNull LocalDate birthDate, String gender, String document, String nationality, String address,
-        @Size(max=40) String phone) {}
+        @jakarta.validation.constraints.Pattern(regexp="(?:0[0-9]{0,10})?", message="Số điện thoại phải bắt đầu bằng 0 và tối đa 11 chữ số.") String phone) {}
     public record CheckIn(@NotNull Instant expectedOut,
         @Size(max=100) List<@NotNull @Valid Guest> guests, @NotNull Long version,
         @Pattern(regexp="(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?") String bookingCode,
@@ -477,7 +477,7 @@ public class StayController {
             }
             return;
         }
-        var items = jdbc.queryForList("select i.name,coalesce(u.name,i.unit) as unit,i.kind,i.price from sale_catalog i left join warehouse_references u on u.id=i.unit_id where i.id=? and i.for_sale and not i.archived for update of i", input.catalogId());
+        var items = jdbc.queryForList("select i.name,coalesce(u.name,i.unit) as unit,i.kind,i.price from sale_catalog i left join warehouse_references u on u.id=i.unit_id where i.id=? and i.for_sale and not i.archived and (i.kind='SERVICE' or i.sold_in_room) for update of i", input.catalogId());
         if (items.isEmpty()) throw error("Mặt hàng không còn được bán");
         var item = items.getFirst();
         if (item.get("kind").equals("PRODUCT")) {

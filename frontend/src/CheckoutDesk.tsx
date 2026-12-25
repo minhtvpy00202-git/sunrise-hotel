@@ -1,3 +1,4 @@
+import FeatureTabs from './FeatureTabs'
 import { useEffect, useState } from 'react'
 import type { RoomState } from './Reception'
 import GroupCheckout from './GroupCheckout'
@@ -54,15 +55,10 @@ export default function CheckoutDesk() {
 
   return <section id="content" className="management-content">
     <h1>Check out</h1>
+    <FeatureTabs label="Chọn cách tìm lượt lưu trú" current={view}
+      tabs={ [['rooms', `Khách lẻ (${individualRooms.length})`], ['groups', `Khách đoàn (${groups.size})`]] }
+      onChange={next => { setView(next); setQuery('') }}/>
     <div className="checkout-desk-controls">
-      <div className="status-badges" role="group" aria-label="Chọn cách tìm lượt lưu trú">
-        <button type="button" aria-pressed={view === 'rooms'} onClick={() => { setView('rooms'); setQuery('') }}>
-          Khách lẻ ({individualRooms.length})
-        </button>
-        <button type="button" aria-pressed={view === 'groups'} onClick={() => { setView('groups'); setQuery('') }}>
-          Khách đoàn ({groups.size})
-        </button>
-      </div>
       <label>{view === 'rooms' ? 'Tìm phòng khách lẻ' : 'Tìm theo mã đoàn hoặc số phòng'}
         <input type="search" value={query} onChange={event => setQuery(event.target.value)} />
       </label>

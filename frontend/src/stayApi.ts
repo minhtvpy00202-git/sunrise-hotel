@@ -25,7 +25,7 @@ export function readGuest(data: FormData, prefix = '') {
 export const money = (value: number) => new Intl.NumberFormat('vi-VN').format(value)
 
 
-export type SaleItem = { id: number; name: string; unit: string; kind: string; price: number; stock: number }
+export type SaleItem = { id: number; name: string; unit: string; kind: string; price: number; stock: number; room_stock_threshold?: number }
 export type ChargeDraft = Record<number, { item: SaleItem; quantity: string; requestId: string }>
 
 function getChargeLines(draft: ChargeDraft) {

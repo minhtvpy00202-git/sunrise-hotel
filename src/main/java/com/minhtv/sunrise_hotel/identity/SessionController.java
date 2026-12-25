@@ -1,6 +1,7 @@
 package com.minhtv.sunrise_hotel.identity;
 
 import java.util.Map;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -21,12 +22,14 @@ public class SessionController {
     }
 
     @GetMapping("/api/v1/session")
-    public Map<String, Object> session(Authentication authentication) {
+    public Map<String, Object> session(Authentication authentication, HttpServletRequest request) {
         var greeting = jdbc.query("""
             select coalesce(full_name,''),coalesce(avatar_version::text,'') from account_profiles where username=?
             """, (row, index) -> new Greeting(row.getString(1), row.getString(2)), authentication.getName())
             .stream().findFirst().orElse(new Greeting("", ""));
-        return Map.of("username", authentication.getName(), "authorities", authentication.getAuthorities(),
+        var session = request.getSession(false);
+        var deadline = session == null ? null : session.getAttribute(SecurityConfiguration.SESSION_DEADLINE);
+        return Map.of("expiresAt", deadline == null ? 0L : deadline, "username", authentication.getName(), "authorities", authentication.getAuthorities(),
             "displayName", greeting.name(), "avatarVersion", greeting.avatarVersion());
     }
 }

@@ -1,3 +1,4 @@
+import FeatureTabs from './FeatureTabs'
 import Dropdown from './Dropdown'
 import Modal from './Modal'
 import EmployeeCatalogs from './EmployeeCatalogs'
@@ -169,11 +170,8 @@ export default function Accounts({ staff = false, onProfileSaved }: {
       {tab === 'list' && <button className="primary" disabled={busy || (staff && !catalogs)} onClick={() => { setEditing(null); setMessage(''); setEditorOpen(true) }}>
         {staff ? 'Thêm nhân viên' : 'Thêm tài khoản'}
       </button>}</div>
-    {staff && <div className="catalog-tabs" role="group" aria-label="Quản lý nhân viên">
-      <button type="button" aria-pressed={tab === 'list'} onClick={() => setTab('list')}>Danh sách nhân viên</button>
-      <button type="button" aria-pressed={tab === 'departments'} onClick={() => setTab('departments')}>Danh mục bộ phận</button>
-      <button type="button" aria-pressed={tab === 'job-titles'} onClick={() => setTab('job-titles')}>Danh mục chức vụ</button>
-    </div>}
+    {staff && <FeatureTabs label="Quản lý nhân viên" current={tab} onChange={setTab}
+      tabs={ [['list', 'Danh sách nhân viên'], ['departments', 'Danh mục bộ phận'], ['job-titles', 'Danh mục chức vụ']] }/>}
     {catalogError && <div className="booking-feedback"><p role="alert">{catalogError}</p>
       <button type="button" onClick={() => { setCatalogError(''); setCatalogAttempt(value => value + 1) }}>Tải lại danh mục</button>
     </div>}

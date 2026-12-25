@@ -4,7 +4,7 @@ import type { ComponentPropsWithoutRef, KeyboardEvent, ReactNode } from 'react'
 import { foldSearch } from './useLocalDirectory'
 
 type Option = { value: string; label: string; disabled: boolean }
-type Props = Omit<ComponentPropsWithoutRef<'select'>, 'multiple' | 'size'>
+type Props = Omit<ComponentPropsWithoutRef<'select'>, 'multiple' | 'size'> & { displayValue?: string }
 
 function getOptions(children: ReactNode): Option[] {
   return Children.toArray(children).flatMap(child => {
@@ -16,7 +16,7 @@ function getOptions(children: ReactNode): Option[] {
 }
 
 export default function Dropdown({ children, id, value, defaultValue, onChange, onInvalid,
-  className, disabled, required, 'aria-label': ariaLabel, 'aria-labelledby': labelledBy, ...fieldProps }: Props) {
+  className, disabled, required, displayValue, 'aria-label': ariaLabel, 'aria-labelledby': labelledBy, ...fieldProps }: Props) {
   const listId = useId()
   const errorId = `${listId}-error`
   const field = useRef<HTMLSelectElement>(null)
@@ -166,7 +166,7 @@ export default function Dropdown({ children, id, value, defaultValue, onChange, 
       aria-required={required} aria-invalid={invalid || undefined} aria-label={ariaLabel} aria-labelledby={labelledBy}
       aria-describedby={[fieldProps['aria-describedby'], invalid ? errorId : null].filter(Boolean).join(' ') || undefined}
       onClick={() => expanded ? setOpen(false) : show()} onKeyDown={triggerKey}>
-      <span className="app-dropdown-value">{options[selected]?.label ?? 'Chọn một mục'}</span>
+      <span className="app-dropdown-value">{displayValue ?? options[selected]?.label ?? 'Chọn một mục'}</span>
       <span className="app-dropdown-chevron" aria-hidden="true" />
     </button>
     <select {...fieldProps} ref={field} className="app-dropdown-native" tabIndex={-1} aria-hidden="true"

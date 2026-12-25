@@ -46,9 +46,10 @@ export default function SalePicker({ roomId, draft, onChange, catalogVersion }: 
           const next = Math.max(0, Math.min(limit, Math.round((amount + delta) * 1000) / 1000))
           changeQuantity(item, String(next))
         }
-        return <tr key={item.id} className={amount > 0 ? 'sale-row-selected' : undefined}>
+        const low = item.kind === 'PRODUCT' && item.stock < (item.room_stock_threshold ?? 0)
+        return <tr key={item.id} className={low ? 'room-stock-low' : amount > 0 ? 'sale-row-selected' : undefined}>
           <th scope="row">{item.name}</th><td>{item.unit}</td><td>{money(item.price)}</td>
-          <td>{item.kind === 'PRODUCT' ? formatQuantity.format(item.stock) : '—'}</td>
+          <td>{item.kind === 'PRODUCT' ? formatQuantity.format(item.stock) : '—'}{low && <small> · Dưới ngưỡng</small>}</td>
           <td>{limit <= 0 ? 'Hết hàng' : <div className="sale-quantity-stepper">
             <button type="button" aria-label={`Giảm số lượng ${label}`} disabled={amount <= 0} onClick={() => step(-1)}>−</button>
             <MoneyInput label={`Số lượng ${label}`} rawValue={quantity} onValueChange={value => changeQuantity(item, value)}

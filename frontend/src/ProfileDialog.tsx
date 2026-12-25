@@ -1,3 +1,4 @@
+import { phoneInputProps } from './phoneInput'
 import Dropdown from './Dropdown'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
@@ -114,7 +115,7 @@ export default function ProfileDialog({ employee, catalogs, onCatalogAdded, star
           <legend>Thông tin cá nhân</legend>
           <div className="profile-fields">
             <label>Họ và tên<input name="fullName" maxLength={200} defaultValue={personal.fullName ?? ''} autoComplete="name" /></label>
-            <label>Số điện thoại<input name="phone" type="tel" maxLength={40} defaultValue={personal.phone ?? ''} autoComplete="tel" /></label>
+            <label>Số điện thoại<input name="phone" {...phoneInputProps} defaultValue={personal.phone ?? ''} /></label>
             <label>Email<input name="email" type="email" maxLength={254} defaultValue={personal.email ?? ''} autoComplete="email" /></label>
             <label>Giới tính<Dropdown name="gender" defaultValue={personal.gender ?? ''}>
               <option value="">Chưa cập nhật</option>
